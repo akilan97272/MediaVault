@@ -22,8 +22,9 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
 from dotenv import load_dotenv
 from datetime import datetime, timedelta
+from pathlib import Path
 
-from workerFiles.file_renamer_scheduler import start_scheduler, stop_scheduler, get_scheduler_status
+from app.workerFiles.file_renamer_scheduler import start_scheduler, stop_scheduler, get_scheduler_status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 
@@ -32,12 +33,24 @@ from fastapi.middleware.gzip import GZipMiddleware
 load_dotenv()
 SECRET_KEY = os.getenv("SECRET_KEY", "change-this-unsafe-default-key")
 
-BASE_DIR   = os.path.dirname(os.path.abspath(__file__))
-MEDIA_DIR  = os.path.join(BASE_DIR, "media")
-USERS_FILE = os.path.join(BASE_DIR, "users.json")
-ACTIVITY_LOG_FILE = os.path.join(BASE_DIR, "activity_log.json")
-SHARED_DIR = os.path.join(MEDIA_DIR, "shared")
+# BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+# DATA_DIR = os.path.join(BASE_DIR, "data")
+# JSON_DIR = os.path.join(DATA_DIR, "json")
+# MEDIA_DIR = os.path.join(DATA_DIR, "media")
+# DIST_DIR = os.path.join(BASE_DIR, "dist")
+# os.makedirs(JSON_DIR, exist_ok=True)
+# os.makedirs(MEDIA_DIR, exist_ok=True)
 
+BASE_DIR = Path(__file__).resolve().parent      # MediaVault/app
+PROJECT_ROOT = BASE_DIR.parent                  # MediaVault
+
+DATA_DIR = Path(os.getenv("DATA_DIR", PROJECT_ROOT / "data"))
+MEDIA_DIR = DATA_DIR / "media"
+JSON_DIR = DATA_DIR / "json"
+DIST_DIR = PROJECT_ROOT / "dist"
+USERS_FILE = JSON_DIR / "users.json"
+ACTIVITY_LOG_FILE = JSON_DIR / "activity_log.json"
+SHARED_DIR = MEDIA_DIR / "shared"
 _MEDIA_ABS  = os.path.abspath(MEDIA_DIR)
 _SHARED_ABS = os.path.abspath(SHARED_DIR)
 
@@ -69,7 +82,6 @@ _NO_CACHE = {
 }
 
 _CHUNK = 256 * 1024
-DIST_DIR     = os.path.join(BASE_DIR, "dist")
 _index_html: str | None = None
 
 def _load_html_template() -> str:
@@ -80,6 +92,12 @@ def _load_html_template() -> str:
 _users_cache: dict | None = None
 _users_lock  = threading.Lock()
 
+
+def ensure_directories():
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+    JSON_DIR.mkdir(parents=True, exist_ok=True)
+    SHARED_DIR.mkdir(parents=True, exist_ok=True)
 
 def load_users() -> dict:
     global _users_cache
@@ -109,7 +127,8 @@ def save_users(users: dict) -> None:
 
 
 def _write_users(users: dict) -> None:
-    tmp = USERS_FILE + ".tmp"
+    USERS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = USERS_FILE.with_suffix(".json.tmp")
     with open(tmp, "w") as f:
         json.dump(users, f, separators=(',', ':'))
     os.replace(tmp, USERS_FILE)
@@ -122,7 +141,7 @@ def _ensure_user_folder(username: str) -> None:
 
 # ── Restrictions ──────────────────────────────────────────────────────────────
 
-RESTRICTIONS_FILE = os.path.join(BASE_DIR, "restrictions.json")
+RESTRICTIONS_FILE = os.path.join(JSON_DIR, "restrictions.json")
 _DAY_NAMES        = ("Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday")
 
 _restr_cache: dict | None = None
@@ -186,8 +205,8 @@ def log_login(username: str, user_agent: str, ip_address: str, success: bool = T
         activities.insert(0, activity)
         if len(activities) > 500:
             activities = activities[:500]
-
-        tmp = ACTIVITY_LOG_FILE + ".tmp"
+                
+        tmp = ACTIVITY_LOG_FILE.with_suffix(".json.tmp")
         with open(tmp, "w") as f:
             json.dump(activities, f, separators=(',', ':'))
         os.replace(tmp, ACTIVITY_LOG_FILE)
@@ -261,7 +280,7 @@ def load_activity() -> list:
 # paths, the underlying files never move. Private per-owner (admin can see/
 # manage all of them for moderation purposes).
 
-ALBUMS_FILE = os.path.join(BASE_DIR, "albums.json")
+ALBUMS_FILE = os.path.join(JSON_DIR, "albums.json")
 _albums_cache: dict | None = None
 _albums_lock  = threading.Lock()
 
@@ -289,7 +308,7 @@ def save_albums(a: dict) -> None:
 # ── Favorites ─────────────────────────────────────────────────────────────────
 # { "<username>": ["rel/path1", "rel/path2", ...] }
 
-FAVORITES_FILE = os.path.join(BASE_DIR, "favorites.json")
+FAVORITES_FILE = os.path.join(JSON_DIR, "favorites.json")
 _favorites_cache: dict | None = None
 _favorites_lock  = threading.Lock()
 
@@ -307,7 +326,8 @@ def load_favorites() -> dict:
 def save_favorites(fdict: dict) -> None:
     global _favorites_cache
     with _favorites_lock:
-        tmp = FAVORITES_FILE + ".tmp"
+        FAVORITES_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = FAVORITES_FILE.with_suffix(".json.tmp")
         with open(tmp, "w") as f:
             json.dump(fdict, f, separators=(',', ':'))
         os.replace(tmp, FAVORITES_FILE)
@@ -320,7 +340,7 @@ def save_favorites(fdict: dict) -> None:
 # pass needed). Purely informational — a detected duplicate never blocks an
 # upload, it's just surfaced back to the user.
 
-HASHES_FILE = os.path.join(BASE_DIR, "file_hashes.json")
+HASHES_FILE = os.path.join(JSON_DIR, "file_hashes.json")
 _hashes_cache: dict | None = None
 _hashes_lock  = threading.Lock()
 
@@ -507,7 +527,7 @@ def _rename_path_everywhere(old_rel: str, new_rel: str) -> None:
 # { "<username>": { "<rel_path>": {"position": secs, "duration": secs, "updated_at": iso} } }
 # Capped to the 5 most recently-updated entries per user.
 
-WATCH_PROGRESS_FILE = os.path.join(BASE_DIR, "watch_progress.json")
+WATCH_PROGRESS_FILE = os.path.join(JSON_DIR, "watch_progress.json")
 _watch_progress_cache: dict | None = None
 _watch_progress_lock  = threading.Lock()
 
@@ -543,7 +563,7 @@ def save_watch_progress(w: dict) -> None:
 # populated for files uploaded under "shared/", used to show who shared a
 # file and when in the shared-folder detail cards.
 
-SHARED_META_FILE = os.path.join(BASE_DIR, "shared_meta.json")
+SHARED_META_FILE = os.path.join(JSON_DIR, "shared_meta.json")
 _shared_meta_cache: dict | None = None
 _shared_meta_lock  = threading.Lock()
 
@@ -577,7 +597,7 @@ def _record_shared_meta(rel_path: str, uploader: str) -> None:
 
 import json, threading
 
-_INDEX_PATH = os.path.join(os.path.dirname(__file__), "media_index.json")
+_INDEX_PATH = os.path.join(JSON_DIR, "media_index.json")
 _index_lock = threading.Lock()
 
 _index_cache: dict | None = None
@@ -660,6 +680,7 @@ def _bootstrap_index():
 # ── App bootstrap ─────────────────────────────────────────────────────────────
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    ensure_directories()
     load_users()
     load_restrictions()
     global _index_html
