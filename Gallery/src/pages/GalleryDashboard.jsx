@@ -313,7 +313,7 @@ const fm = {
 };
 
 /* ── Shared Folder Grid — rich cards with uploader/date/size/download ── */
-function SharedFolderGrid({ folders, items, loading, starredSet, onToggleStar, onOpenFolder, onOpenLightbox }) {
+function SharedFolderGrid({ folders, items, loading, starredSet, onToggleStar, onOpenFolder, onOpenLightbox, onDelete, onFolderContextMenu }) {
   function fmtSize(bytes) {
     if (!bytes) return "0 B";
     const units = ["B", "KB", "MB", "GB"];
@@ -343,10 +343,16 @@ function SharedFolderGrid({ folders, items, loading, starredSet, onToggleStar, o
         </div>
       )}
 
-      {/* Subfolders within shared, if any — plain folder cards */}
+      {/* Subfolders within shared, if any — plain folder cards, with the
+          same right-click menu (including delete) as the main grid */}
       {!loading && folders.map((folder) => (
         <div key={folder} style={{ position: "relative" }} className="folder-card-wrap">
-          <FolderCard name={folder} onClick={() => onOpenFolder(folder)} onContextMenu={() => {}} />
+          <FolderCard
+            name={folder}
+            onClick={() => onOpenFolder(folder)}
+            onContextMenu={(x, y) => onFolderContextMenu?.(x, y, folder)}
+          />
+          <span className="rc-hint">right-click</span>
         </div>
       ))}
 
@@ -391,13 +397,22 @@ function SharedFolderGrid({ folders, items, loading, starredSet, onToggleStar, o
                 <span style={sf.metaSub}>{fmtDate(item.uploaded_at)} · {fmtSize(item.size)}</span>
               </div>
             </div>
-            <a href={item.url} download={item.filename} style={sf.downloadBtn} title="Download">
-              <svg viewBox="0 0 20 20" fill="none" width="13" height="13">
-                <path d="M10 3v10M6 9l4 4 4-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                <path d="M3 15v1a1 1 0 001 1h12a1 1 0 001-1v-1" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-              </svg>
-              Download
-            </a>
+            <div style={sf.actionsRow}>
+              <a href={item.url} download={item.filename} style={sf.downloadBtn} title="Download">
+                <svg viewBox="0 0 20 20" fill="none" width="13" height="13">
+                  <path d="M10 3v10M6 9l4 4 4-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                  <path d="M3 15v1a1 1 0 001 1h12a1 1 0 001-1v-1" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                </svg>
+                Download
+              </a>
+              {onDelete && (
+                <button style={sf.deleteBtn} onClick={() => onDelete(item)} title="Delete">
+                  <svg viewBox="0 0 20 20" fill="none" width="13" height="13">
+                    <path d="M5 6h10M8 6V4h4v2M7 9v6M10 9v6M13 9v6M6 6l.75 10h6.5L14 6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </button>
+              )}
+            </div>
           </div>
         );
       })}
@@ -425,13 +440,24 @@ const sf = {
     overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis",
   },
   metaSub: { fontSize: "0.68rem", color: "var(--text-3)" },
-  downloadBtn: {
-    display: "flex", alignItems: "center", justifyContent: "center", gap: 5,
+  actionsRow: {
+    display: "flex", gap: 6,
     margin: "6px 9px 9px",
+  },
+  downloadBtn: {
+    flex: 1,
+    display: "flex", alignItems: "center", justifyContent: "center", gap: 5,
     padding: "6px 8px",
     background: "var(--accent-bg)", border: "1px solid var(--glass-border)",
     color: "var(--text-1)", textDecoration: "none",
     fontSize: "0.72rem", fontWeight: 700,
+  },
+  deleteBtn: {
+    flexShrink: 0,
+    display: "flex", alignItems: "center", justifyContent: "center",
+    width: 30,
+    background: "var(--bg-mid)", border: "1px solid var(--error)",
+    color: "var(--error)", cursor: "pointer",
   },
 };
 
@@ -1033,7 +1059,6 @@ function Lightbox({ files, index, onClose, onPrev, onNext, slideshowInterval, se
                 ref={videoRef}
                 src={file}
                 controls
-                autoPlay={!resumeChoicePending}
                 style={lb.media}
                 onTimeUpdate={() => reportProgress(false)}
                 onPause={() => reportProgress(true)}
@@ -3572,6 +3597,14 @@ function handleTouchEnd() {
             onOpenLightbox={(url) => {
               const idx = lightboxUrls.indexOf(url);
               if (idx >= 0) setLightboxIndex(idx);
+            }}
+            onFolderContextMenu={(x, y, folder) => openFolderContextMenu(x, y, folder)}
+            onDelete={async (item) => {
+              if (!confirm(`Delete "${item.filename}"? This cannot be undone.`)) return;
+              const ok = await deleteFile(item.filename);
+              loadSharedItems(currentPath);
+              loadMedia(currentPath);
+              if (!ok) alert(`Couldn't delete "${item.filename}" — you may not have permission.`);
             }}
           />
         ) : (
