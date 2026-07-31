@@ -11,3 +11,4 @@ static/
 dist/
 package-lock.json
 *.json
+*.bin
