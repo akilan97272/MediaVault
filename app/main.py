@@ -23,6 +23,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from dotenv import load_dotenv
 from datetime import datetime, timedelta
 from pathlib import Path
+from urllib.parse import quote
 
 from app.workerFiles.file_renamer_scheduler import start_scheduler, stop_scheduler, get_scheduler_status
 from fastapi.middleware.cors import CORSMiddleware
@@ -308,7 +309,7 @@ def save_albums(a: dict) -> None:
 # ── Favorites ─────────────────────────────────────────────────────────────────
 # { "<username>": ["rel/path1", "rel/path2", ...] }
 
-FAVORITES_FILE = os.path.join(JSON_DIR, "favorites.json")
+FAVORITES_FILE = JSON_DIR / "favorites.json"
 _favorites_cache: dict | None = None
 _favorites_lock  = threading.Lock()
 
@@ -332,6 +333,10 @@ def save_favorites(fdict: dict) -> None:
             json.dump(fdict, f, separators=(',', ':'))
         os.replace(tmp, FAVORITES_FILE)
         _favorites_cache = fdict
+
+
+def media_url(path: str) -> str:
+    return f"/media/{quote(path, safe='/')}"
 
 
 # ── File hashes (duplicate detection) ─────────────────────────────────────────
@@ -558,6 +563,51 @@ def save_watch_progress(w: dict) -> None:
         _watch_progress_cache = w
 
 
+# ── Media visit counts ─────────────────────────────────────────────────────────
+# { "<username>": { "<rel_path>": {"count": n, "last_visited": iso} } }
+MEDIA_VISITS_FILE = os.path.join(JSON_DIR, "media_visits.json")
+_media_visits_cache: dict | None = None
+_media_visits_lock = threading.Lock()
+MEDIA_VISITS_MAX_ENTRIES = 1000
+
+
+def load_media_visits() -> dict:
+    global _media_visits_cache
+    if _media_visits_cache is not None:
+        return _media_visits_cache
+    with _media_visits_lock:
+        if _media_visits_cache is None:
+            _media_visits_cache = (
+                json.load(open(MEDIA_VISITS_FILE))
+                if os.path.exists(MEDIA_VISITS_FILE) else {}
+            )
+    return _media_visits_cache
+
+
+def record_media_visit(username: str, rel_path: str) -> None:
+    visits = load_media_visits()
+    with _media_visits_lock:
+        entries = visits.setdefault(username, {})
+        previous = entries.get(rel_path, {})
+        entries[rel_path] = {
+            "count": int(previous.get("count", 0)) + 1,
+            "last_visited": datetime.now().isoformat(),
+        }
+        if len(entries) > MEDIA_VISITS_MAX_ENTRIES:
+            recent = sorted(
+                entries.items(),
+                key=lambda entry: entry[1].get("last_visited", ""),
+                reverse=True,
+            )[:MEDIA_VISITS_MAX_ENTRIES]
+            visits[username] = dict(recent)
+
+        os.makedirs(os.path.dirname(MEDIA_VISITS_FILE), exist_ok=True)
+        tmp = MEDIA_VISITS_FILE + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(visits, f, separators=(",", ":"))
+        os.replace(tmp, MEDIA_VISITS_FILE)
+
+
 # ── Shared-folder upload metadata ───────────────────────────────────────────────
 # { "<rel_path>": {"uploader": username, "uploaded_at": iso} } — only ever
 # populated for files uploaded under "shared/", used to show who shared a
@@ -701,6 +751,10 @@ app = FastAPI(
     openapi_url=None,
 )
 
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
 class LargeUploadMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
         request._body_size_limit = 500 * 1024 * 1024  # 500 MB
@@ -791,7 +845,7 @@ async def _stream_file_range(path: str, start: int, end: int):
             yield chunk
 
 
-@app.get("/media/{file_path:path}")
+@app.api_route("/media/{file_path:path}", methods=["GET", "HEAD"])
 async def serve_media(file_path: str, request: Request):
     """Replaces the old bare StaticFiles mount for /media. That mount gave
     us neither of the two things that actually matter for video:
@@ -806,10 +860,18 @@ async def serve_media(file_path: str, request: Request):
          through the file) play video with no audio — this was the actual
          root cause of the "plays fine opened directly from disk, broken
          on the website" symptom.
+
+    Also handles HEAD (some players probe with HEAD before the ranged GET)
+    and falls back to a full response for multipart Range headers (e.g.
+    "bytes=0-99,200-299") — no real browser sends those for <video>, but if
+    one ever did, mis-parsing it would be worse than just ignoring it.
     """
     user = get_current_user(request)
     if not user:
         raise HTTPException(status_code=401, detail="Unauthorized")
+    restricted = day_restricted_response(user)
+    if restricted:
+        return restricted
     if not can_access_path(user, file_path):
         raise HTTPException(status_code=403, detail="Access denied")
 
@@ -820,11 +882,15 @@ async def serve_media(file_path: str, request: Request):
     file_size    = os.path.getsize(abs_path)
     content_type = mimetypes.guess_type(abs_path)[0] or "application/octet-stream"
     range_header = request.headers.get("range")
+    is_head      = request.method == "HEAD"
 
     base_headers = {
         "Accept-Ranges": "bytes",
         "Cache-Control": "private, max-age=86400",
     }
+
+    if range_header and "," in range_header:
+        range_header = None
 
     if range_header:
         start, end = 0, file_size - 1
@@ -849,6 +915,8 @@ async def serve_media(file_path: str, request: Request):
             "Content-Range":  f"bytes {start}-{end}/{file_size}",
             "Content-Length": str(end - start + 1),
         }
+        if is_head:
+            return Response(status_code=206, headers=headers, media_type=content_type)
         return StreamingResponse(
             _stream_file_range(abs_path, start, end),
             status_code=206,
@@ -859,6 +927,8 @@ async def serve_media(file_path: str, request: Request):
     # No Range header — serve the whole file, still streamed in chunks
     # rather than read into memory all at once.
     headers = {**base_headers, "Content-Length": str(file_size)}
+    if is_head:
+        return Response(status_code=200, headers=headers, media_type=content_type)
     return StreamingResponse(
         _stream_file_range(abs_path, 0, file_size - 1),
         status_code=200,
@@ -1155,6 +1225,9 @@ async def change_own_password(request: Request):
     user = get_current_user(request)
     if not user:
         return JSONResponse(status_code=401, content={"error": "Unauthorized"})
+    restricted = day_restricted_response(user)
+    if restricted:
+        return restricted
     try:
         body         = await request.json()
         current_pass = (body.get("current_password") or "").strip()
@@ -1225,6 +1298,9 @@ def list_media(request: Request, path: str = ""):
     user = get_current_user(request)
     if not user:
         return JSONResponse(status_code=401, content={"error": "Unauthorized"})
+    restricted = day_restricted_response(user)
+    if restricted:
+        return restricted
 
     day_restricted = not is_allowed_today(user)
 
@@ -1286,6 +1362,9 @@ def get_folder_tree(request: Request):
     user = get_current_user(request)
     if not user:
         return JSONResponse(status_code=401, content={"error": "Unauthorized"})
+    restricted = day_restricted_response(user)
+    if restricted:
+        return restricted
 
     # Tree is always visible even when restricted (sidebar still shows folders)
     allowed = visible_top_folders(user)
@@ -1324,6 +1403,9 @@ def create_folder(request: Request,
     restricted = day_restricted_response(user)
     if restricted:
         return restricted
+    restricted = day_restricted_response(user)
+    if restricted:
+        return restricted
     if not can_access_path(user, path):
         return JSONResponse(status_code=403, content={"error": "Access denied"})
 
@@ -1344,6 +1426,9 @@ async def upload_media(request: Request,
     user = get_current_user(request)
     if not user:
         return JSONResponse(status_code=401, content={"error": "Unauthorized"})
+    restricted = day_restricted_response(user)
+    if restricted:
+        return restricted
     restricted = day_restricted_response(user)
     if restricted:
         return restricted
@@ -1402,7 +1487,7 @@ async def upload_media(request: Request,
     return {
         "filename": new_filename,
         "status": "success",
-        "duplicate_of": [f"/media/{p}" for p in dup_paths],
+        "duplicate_of": [media_url(p) for p in dup_paths],
     }
 
 
@@ -1528,6 +1613,9 @@ def list_albums(request: Request):
     user = get_current_user(request)
     if not user:
         return JSONResponse(status_code=401, content={"error": "Unauthorized"})
+    restricted = day_restricted_response(user)
+    if restricted:
+        return restricted
     albums = load_albums()
     out = []
     for aid, a in albums.items():
@@ -1536,9 +1624,9 @@ def list_albums(request: Request):
         photos = [p for p in a.get("photos", []) if can_access_path(user, p)]
         cover_path = a.get("cover")
         if cover_path and cover_path in photos:
-            cover = f"/media/{cover_path}"
+            cover = media_url(cover_path)
         elif photos:
-            cover = f"/media/{photos[0]}"
+            cover = media_url(photos[0])
         else:
             cover = None
         out.append({
@@ -1560,6 +1648,9 @@ def create_album(body: AlbumCreateRequest, request: Request):
     user = get_current_user(request)
     if not user:
         return JSONResponse(status_code=401, content={"error": "Unauthorized"})
+    restricted = day_restricted_response(user)
+    if restricted:
+        return restricted
     name = body.name.strip()
     if not name:
         return JSONResponse(status_code=400, content={"error": "Album name is required"})
@@ -1578,6 +1669,9 @@ def delete_album(album_id: str, request: Request):
     user = get_current_user(request)
     if not user:
         return JSONResponse(status_code=401, content={"error": "Unauthorized"})
+    restricted = day_restricted_response(user)
+    if restricted:
+        return restricted
     albums = load_albums()
     album  = albums.get(album_id)
     if not album:
@@ -1633,7 +1727,7 @@ def album_suggestions(request: Request):
         suggestions.append({
             "folder": folder,
             "count": len(paths),
-            "paths": [f"/media/{p}" for p in paths],
+            "paths": [media_url(p) for p in paths],
         })
     suggestions.sort(key=lambda s: -s["count"])
     return {"suggestions": suggestions[:5]}
@@ -1644,6 +1738,9 @@ def get_album(album_id: str, request: Request):
     user = get_current_user(request)
     if not user:
         return JSONResponse(status_code=401, content={"error": "Unauthorized"})
+    restricted = day_restricted_response(user)
+    if restricted:
+        return restricted
     albums = load_albums()
     album  = albums.get(album_id)
     if not album:
@@ -1661,8 +1758,8 @@ def get_album(album_id: str, request: Request):
     cover = a_cover if (a_cover := album.get("cover")) and a_cover in kept else None
     return {
         "id": album_id, "name": album["name"],
-        "photos": [f"/media/{p}" for p in kept],
-        "cover": f"/media/{cover}" if cover else None,
+        "photos": [media_url(p) for p in kept],
+        "cover": media_url(cover) if cover else None,
     }
 
 
@@ -1674,6 +1771,9 @@ def add_album_photos(album_id: str, body: AlbumPhotosRequest, request: Request):
     user = get_current_user(request)
     if not user:
         return JSONResponse(status_code=401, content={"error": "Unauthorized"})
+    restricted = day_restricted_response(user)
+    if restricted:
+        return restricted
     albums = load_albums()
     album  = albums.get(album_id)
     if not album:
@@ -1697,6 +1797,9 @@ def remove_album_photos(album_id: str, body: AlbumPhotosRequest, request: Reques
     user = get_current_user(request)
     if not user:
         return JSONResponse(status_code=401, content={"error": "Unauthorized"})
+    restricted = day_restricted_response(user)
+    if restricted:
+        return restricted
     albums = load_albums()
     album  = albums.get(album_id)
     if not album:
@@ -1732,7 +1835,7 @@ def set_album_cover(album_id: str, body: AlbumCoverRequest, request: Request):
         return JSONResponse(status_code=400, content={"error": "Cover must be a photo already in this album"})
     album["cover"] = p or None
     save_albums(albums)
-    return {"status": "ok", "cover": f"/media/{p}" if p else None}
+    return {"status": "ok", "cover": media_url(p) if p else None}
 
 
 class AlbumReorderRequest(BaseModel):
@@ -1764,7 +1867,7 @@ def reorder_album_photos(album_id: str, body: AlbumReorderRequest, request: Requ
     missing = [p for p in album.get("photos", []) if p not in seen]
     album["photos"] = new_order + missing
     save_albums(albums)
-    return {"status": "ok", "photos": [f"/media/{p}" for p in album["photos"]]}
+    return {"status": "ok", "photos": [media_url(p) for p in album["photos"]]}
 
 
 # ── Favorites API ──────────────────────────────────────────────────────────────
@@ -1782,11 +1885,14 @@ def list_favorites(request: Request):
     user = get_current_user(request)
     if not user:
         return JSONResponse(status_code=401, content={"error": "Unauthorized"})
+    restricted = day_restricted_response(user)
+    if restricted:
+        return restricted
     favs = load_favorites().get(user, [])
     favs = [e for e in favs if can_access_path(user, _fav_path(e)) and os.path.exists(secure_path(_fav_path(e)))]
     # Most recently starred first
     favs.sort(key=lambda e: _fav_time(e) or "", reverse=True)
-    return {"photos": [f"/media/{_fav_path(e)}" for e in favs]}
+    return {"photos": [media_url(_fav_path(e)) for e in favs]}
 
 
 class FavoriteToggleRequest(BaseModel):
@@ -1797,6 +1903,9 @@ def toggle_favorite(body: FavoriteToggleRequest, request: Request):
     user = get_current_user(request)
     if not user:
         return JSONResponse(status_code=401, content={"error": "Unauthorized"})
+    restricted = day_restricted_response(user)
+    if restricted:
+        return restricted
     p = body.path.strip("/")
     if not p or not can_access_path(user, p):
         return JSONResponse(status_code=403, content={"error": "Access denied"})
@@ -1825,6 +1934,65 @@ def page(page_key: str, status: int = 200, user: str | None = None) -> HTMLRespo
     return HTMLResponse(content=html, status_code=status, headers=dict(_NO_CACHE))
 
 
+# ── Most-visited media API ──────────────────────────────────────────────────────
+
+class MediaVisitRequest(BaseModel):
+    path: str = ""
+
+
+@app.get("/api/most-visited")
+def list_most_visited(request: Request, limit: int = Query(default=20, ge=1, le=100)):
+    user = get_current_user(request)
+    if not user:
+        return JSONResponse(status_code=401, content={"error": "Unauthorized"})
+    restricted = day_restricted_response(user)
+    if restricted:
+        return restricted
+
+    entries = load_media_visits().get(user, {})
+    ranked = sorted(
+        entries.items(),
+        key=lambda entry: (
+            int(entry[1].get("count", 0)),
+            entry[1].get("last_visited", ""),
+        ),
+        reverse=True,
+    )
+    media = []
+    for path, stats in ranked:
+        if not can_access_path(user, path) or not path.lower().endswith(_ALLOWED_EXT):
+            continue
+        if not os.path.isfile(secure_path(path)):
+            continue
+        media.append({
+            "path": media_url(path),
+            "count": int(stats.get("count", 0)),
+            "is_video": path.lower().endswith((".mp4", ".webm", ".mkv")),
+        })
+        if len(media) == limit:
+            break
+    return {"media": media}
+
+
+@app.post("/api/most-visited")
+def track_media_visit(body: MediaVisitRequest, request: Request):
+    user = get_current_user(request)
+    if not user:
+        return JSONResponse(status_code=401, content={"error": "Unauthorized"})
+    restricted = day_restricted_response(user)
+    if restricted:
+        return restricted
+
+    path = body.path.strip("/")
+    if not path or not path.lower().endswith(_ALLOWED_EXT) or not can_access_path(user, path):
+        return JSONResponse(status_code=403, content={"error": "Access denied"})
+    if not os.path.isfile(secure_path(path)):
+        return JSONResponse(status_code=404, content={"error": "Media not found"})
+
+    record_media_visit(user, path)
+    return {"status": "ok"}
+
+
 # ── Watch Progress API (resume playback) ────────────────────────────────────────
 
 @app.get("/api/watch-progress")
@@ -1832,13 +2000,16 @@ def list_watch_progress(request: Request):
     user = get_current_user(request)
     if not user:
         return JSONResponse(status_code=401, content={"error": "Unauthorized"})
+    restricted = day_restricted_response(user)
+    if restricted:
+        return restricted
     entries = load_watch_progress().get(user, {})
     out = []
     for p, v in entries.items():
         if not can_access_path(user, p) or not os.path.exists(secure_path(p)):
             continue
         out.append({
-            "path":       f"/media/{p}",
+            "path":       media_url(p),
             "position":   v.get("position", 0),
             "duration":   v.get("duration", 0),
             "updated_at": v.get("updated_at"),
@@ -1857,6 +2028,9 @@ def update_watch_progress(body: WatchProgressRequest, request: Request):
     user = get_current_user(request)
     if not user:
         return JSONResponse(status_code=401, content={"error": "Unauthorized"})
+    restricted = day_restricted_response(user)
+    if restricted:
+        return restricted
     p = body.path.strip("/")
     if not p or not can_access_path(user, p):
         return JSONResponse(status_code=403, content={"error": "Access denied"})
@@ -1895,6 +2069,9 @@ def clear_watch_progress(request: Request, path: str = ""):
     user = get_current_user(request)
     if not user:
         return JSONResponse(status_code=401, content={"error": "Unauthorized"})
+    restricted = day_restricted_response(user)
+    if restricted:
+        return restricted
     p = path.strip("/")
     wp_all  = load_watch_progress()
     entries = wp_all.get(user, {})
@@ -1936,7 +2113,7 @@ def shared_items(request: Request, path: str = "shared"):
                     m   = meta.get(rel, {})
                     items.append({
                         "filename":    e.name,
-                        "url":         f"/media/{rel}",
+                        "url":         media_url(rel),
                         "uploader":    m.get("uploader") or "Unknown",
                         "uploaded_at": m.get("uploaded_at") or datetime.fromtimestamp(st.st_mtime).isoformat(),
                         "size":        st.st_size,
@@ -1959,7 +2136,8 @@ def me(request: Request):
 async def random_photos(
     request: Request,
     count: int = 20,
-    folders: list[str] = Query(default=[])
+    folders: list[str] = Query(default=[]),
+    recursive: bool = True,
 ):
     user = get_current_user(request)
     if not user:
@@ -1975,7 +2153,10 @@ async def random_photos(
         # AND belong to this user or shared
         pool = []
         for folder_key, paths in idx.items():
-            if any(folder_key == f or folder_key.startswith(f + "/") for f in folders):
+            if any(
+                folder_key == f or (recursive and folder_key.startswith(f + "/"))
+                for f in folders
+            ):
                 if can_access_path(user, folder_key):
                     pool.extend(p for p in paths if _IMAGE_EXT_RE.search(p))
     else:
@@ -1989,7 +2170,7 @@ async def random_photos(
     # when only a handful of photos are actually requested out of a large library.
     picked = random.sample(pool, min(count, len(pool)))
     return {
-        "photos":    [f"/media/{p}" for p in picked],
+        "photos":    [media_url(p) for p in picked],
         "available": len(pool),
         "requested": count,
     }

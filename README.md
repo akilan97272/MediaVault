@@ -16,6 +16,7 @@ everyone on the server.
 - Right-click (desktop) or long-press (mobile) context menu — open, select, download, move, delete
 - Multi-select with bulk download and bulk delete
 - Paginated grid with file count display
+- Starred media and cross-folder albums
 
 **Uploads**
 - Multi-file upload from any device on the network
@@ -28,6 +29,11 @@ everyone on the server.
 - Choose how many to display: 10, 20, 30, 40, or 50
 - Filter by specific folders using the folder picker
 - Shuffle button to get a fresh random set
+- Folder-specific Showcases use only media from the current folder
+- Home screen Showcase preferences persist per user in the browser
+
+**Most Frequently Visited Media**
+- Home screen rankings track opened photos, GIFs, and videos per user
 
 **Access control**
 - Per-user day-of-week access restrictions (e.g. block access on weekdays)
@@ -43,7 +49,7 @@ everyone on the server.
 
 **Mobile**
 - Responsive layout — sidebar collapses to a bottom navigation bar on small screens
-- Folder tree accessible via floating bottom sheet
+- Folder tree and Starred view accessible via floating bottom sheet
 - Pinch-to-zoom in lightbox
 - Long-press for context menu
 
@@ -180,8 +186,9 @@ catch any files that were added outside the normal upload flow.
 ## Access Restrictions
 
 Admins can restrict specific users to certain days of the week. For example,
-a user can be set to only have access on weekends. When they try to log in on
-a restricted day, they are shown a message explaining the restriction.
+a user can be set to only have access on weekends. Login and access to media
+listings, favorites, albums, and media streaming are blocked on restricted
+days, including for existing sessions.
 
 Restrictions are configured per user from the Manage Users panel in the
 admin section.
@@ -208,6 +215,8 @@ static file routes.
 | `POST` | `/api/folder` | Create a folder |
 | `GET` | `/api/tree` | Full folder tree for sidebar |
 | `GET` | `/api/random-photos` | Random photo selection |
+| `GET` | `/api/most-visited` | List a user's most frequently visited media |
+| `POST` | `/api/most-visited` | Record a media visit |
 | `GET` | `/api/users` | List all users (admin only) |
 | `POST` | `/api/users` | Create a user (admin only) |
 | `DELETE` | `/api/users/{username}` | Delete a user (admin only) |

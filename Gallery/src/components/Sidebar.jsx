@@ -875,6 +875,20 @@ export default function Sidebar({
                 <HomeIcon />
                 <span>All Media</span>
               </button>
+              {!isAdmin && (
+                <button
+                  style={{
+                    ...nodeStyles.btn,
+                    color: activeView === "starred" ? "var(--accent)" : "var(--text-2)",
+                    background: activeView === "starred" ? "var(--accent-bg)" : "transparent",
+                    borderLeft: activeView === "starred" ? "2px solid var(--accent)" : "2px solid transparent",
+                  }}
+                  onClick={() => { onNavigateStarred?.(); setMobileSheetOpen(false); }}
+                >
+                  <StarNavIcon />
+                  <span>Starred</span>
+                </button>
+              )}
               {folderTree.map((node) => (
                 <TreeNode
                   key={node.path}
