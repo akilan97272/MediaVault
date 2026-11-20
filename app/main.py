@@ -25,7 +25,6 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
-from app.workerFiles.file_renamer_scheduler import start_scheduler, stop_scheduler, get_scheduler_status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 
@@ -672,17 +671,6 @@ def _save_index(idx: dict):
         json.dump(idx, f, indent=2)
     _index_cache = idx
 
-def _next_counter(target_dir: str, folder_name: str) -> int:
-    """Find next available counter by scanning existing files in that dir."""
-    pattern = re.compile(rf"^{re.escape(folder_name)}_(\d+)\.", re.IGNORECASE)
-    max_n = 0
-    if os.path.isdir(target_dir):
-        for fn in os.listdir(target_dir):
-            m = pattern.match(fn)
-            if m:
-                max_n = max(max_n, int(m.group(1)))
-    return max_n + 1
-
 def _add_to_index(rel_path: str):
     """Add a file's relative path (from MEDIA_DIR) to the index."""
     folder_key = "/".join(rel_path.split("/")[:-1])  # everything except filename
@@ -738,11 +726,9 @@ async def lifespan(_app: FastAPI):
         _index_html = _load_html_template()
     except FileNotFoundError:
         pass  # dev mode — Vite serves the frontend directly
-    start_scheduler()
     # Build index for any existing files not yet indexed
     _bootstrap_index()
     yield
-    stop_scheduler()
 
 app = FastAPI(
     lifespan=lifespan,
@@ -1145,13 +1131,6 @@ def admin_stats(request: Request):
     }
 
 
-@app.get("/api/admin/scheduler-status")
-def get_scheduler_status_endpoint(request: Request):
-    # if get_current_user(request) != "admin":
-    #     return JSONResponse(status_code=403, content={"error": "Forbidden"})
-    return get_scheduler_status()
-
-
 # ── User management (admin only) ──────────────────────────────────────────────
 
 @app.get("/api/users")
@@ -1435,7 +1414,9 @@ async def upload_media(request: Request,
     if not can_access_path(user, path):
         return JSONResponse(status_code=403, content={"error": "Access denied"})
 
-    fname  = (file.filename or "").strip()
+    fname = os.path.basename((file.filename or "").strip().replace("\\", "/"))
+    if not fname or fname in {".", ".."}:
+        return JSONResponse(status_code=400, content={"error": "Invalid filename"})
     flower = fname.lower()
     if not flower.endswith(_ALLOWED_EXT):
         mime = (file.content_type or "").split(";")[0].strip().lower()
@@ -1447,29 +1428,23 @@ async def upload_media(request: Request,
     if not os.path.isdir(target_dir):
         raise HTTPException(status_code=404, detail="Target folder does not exist")
 
-    # ── Rename on upload ──────────────────────────────────────
-    _, ext       = os.path.splitext(fname)
-    folder_name  = os.path.basename(target_dir)   # e.g. "MagicW" or "subfolder"
-    counter      = _next_counter(target_dir, folder_name)
-    new_filename = f"{folder_name}_{counter:03d}{ext.lower()}"
-    file_path    = os.path.join(target_dir, new_filename)
+    file_path = os.path.join(target_dir, fname)
 
-    # Avoid collision (race condition safety)
-    while os.path.exists(file_path):
-        counter += 1
-        new_filename = f"{folder_name}_{counter:03d}{ext.lower()}"
-        file_path    = os.path.join(target_dir, new_filename)
-
-    # ── Write file (hashing as we go, for duplicate detection) ─
+    # Keep the uploaded filename and reject collisions instead of overwriting.
     file_hash = hashlib.md5()
     try:
-        async with aiofiles.open(file_path, "wb") as buf:
+        async with aiofiles.open(file_path, "xb") as buf:
             while True:
                 chunk = await file.read(_CHUNK)
                 if not chunk:
                     break
                 file_hash.update(chunk)
                 await buf.write(chunk)
+    except FileExistsError:
+        return JSONResponse(
+            status_code=409,
+            content={"error": f'A file named "{fname}" already exists in this folder'},
+        )
     except Exception:
         with contextlib.suppress(OSError):
             os.remove(file_path)
@@ -1485,7 +1460,7 @@ async def upload_media(request: Request,
     dup_paths = [p for p in dup_paths if can_access_path(user, p)]
 
     return {
-        "filename": new_filename,
+        "filename": fname,
         "status": "success",
         "duplicate_of": [media_url(p) for p in dup_paths],
     }

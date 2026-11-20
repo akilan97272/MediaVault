@@ -20,9 +20,8 @@ everyone on the server.
 
 **Uploads**
 - Multi-file upload from any device on the network
-- Files are automatically renamed on upload to a consistent `foldername_001.jpg` format
+- Uploaded files retain their original filenames; duplicate names are rejected rather than overwritten
 - Supported formats: `.jpg` `.jpeg` `.png` `.gif` `.mp4` `.webm` `.mkv`
-- Background worker re-checks and renames any files that were missed, every 2 hours
 
 **Random Picks widget**
 - Home screen widget that shows a random selection of your photos
@@ -72,10 +71,6 @@ MediaVault/
 │   ├── shared/                ← Files visible to all users
 │   └── <username>/            ← Private folder per user
 │       └── <subfolder>/       ← Nested folders supported
-│
-├── workerFiles/
-│   ├── file_renamer.py        ← Renames files to foldername_001.jpg format
-│   └── file_renamer_scheduler.py  ← Runs renamer every 2 hours in background
 │
 └── Gallery/                   ← React frontend (Vite)
     ├── index.html
@@ -165,21 +160,6 @@ The `shared/` folder is protected and cannot be deleted by any user.
 |--------|-------------------------------|
 | Images | `.jpg` `.jpeg` `.png` `.gif`  |
 | Video  | `.mp4` `.webm` `.mkv`         |
-
----
-
-## File Naming
-
-When a file is uploaded, it is automatically renamed to match the destination
-folder name with a sequential number:
-
-```
-Uploads to folder "Trips":   Trips_001.jpg, Trips_002.jpg, ...
-Uploads to folder "Videos":  Videos_001.mp4, Videos_002.mp4, ...
-```
-
-This applies at upload time. A background worker also runs every 2 hours to
-catch any files that were added outside the normal upload flow.
 
 ---
 
