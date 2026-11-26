@@ -31,9 +31,6 @@ everyone on the server.
 - Folder-specific Showcases use only media from the current folder
 - Home screen Showcase preferences persist per user in the browser
 
-**Most Frequently Visited Media**
-- Home screen rankings track opened photos, GIFs, and videos per user
-
 **Access control**
 - Per-user day-of-week access restrictions (e.g. block access on weekdays)
 - Admin can enable/disable restrictions and choose allowed days per user
@@ -195,8 +192,6 @@ static file routes.
 | `POST` | `/api/folder` | Create a folder |
 | `GET` | `/api/tree` | Full folder tree for sidebar |
 | `GET` | `/api/random-photos` | Random photo selection |
-| `GET` | `/api/most-visited` | List a user's most frequently visited media |
-| `POST` | `/api/most-visited` | Record a media visit |
 | `GET` | `/api/users` | List all users (admin only) |
 | `POST` | `/api/users` | Create a user (admin only) |
 | `DELETE` | `/api/users/{username}` | Delete a user (admin only) |

@@ -562,51 +562,6 @@ def save_watch_progress(w: dict) -> None:
         _watch_progress_cache = w
 
 
-# ── Media visit counts ─────────────────────────────────────────────────────────
-# { "<username>": { "<rel_path>": {"count": n, "last_visited": iso} } }
-MEDIA_VISITS_FILE = os.path.join(JSON_DIR, "media_visits.json")
-_media_visits_cache: dict | None = None
-_media_visits_lock = threading.Lock()
-MEDIA_VISITS_MAX_ENTRIES = 1000
-
-
-def load_media_visits() -> dict:
-    global _media_visits_cache
-    if _media_visits_cache is not None:
-        return _media_visits_cache
-    with _media_visits_lock:
-        if _media_visits_cache is None:
-            _media_visits_cache = (
-                json.load(open(MEDIA_VISITS_FILE))
-                if os.path.exists(MEDIA_VISITS_FILE) else {}
-            )
-    return _media_visits_cache
-
-
-def record_media_visit(username: str, rel_path: str) -> None:
-    visits = load_media_visits()
-    with _media_visits_lock:
-        entries = visits.setdefault(username, {})
-        previous = entries.get(rel_path, {})
-        entries[rel_path] = {
-            "count": int(previous.get("count", 0)) + 1,
-            "last_visited": datetime.now().isoformat(),
-        }
-        if len(entries) > MEDIA_VISITS_MAX_ENTRIES:
-            recent = sorted(
-                entries.items(),
-                key=lambda entry: entry[1].get("last_visited", ""),
-                reverse=True,
-            )[:MEDIA_VISITS_MAX_ENTRIES]
-            visits[username] = dict(recent)
-
-        os.makedirs(os.path.dirname(MEDIA_VISITS_FILE), exist_ok=True)
-        tmp = MEDIA_VISITS_FILE + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(visits, f, separators=(",", ":"))
-        os.replace(tmp, MEDIA_VISITS_FILE)
-
-
 # ── Shared-folder upload metadata ───────────────────────────────────────────────
 # { "<rel_path>": {"uploader": username, "uploaded_at": iso} } — only ever
 # populated for files uploaded under "shared/", used to show who shared a
@@ -1907,65 +1862,6 @@ def page(page_key: str, status: int = 200, user: str | None = None) -> HTMLRespo
     injection = f'<script>window.__PAGE__="{page_key}";window.__INIT__={init};</script>\n'
     html = _index_html.replace("</head>", injection + "</head>", 1)
     return HTMLResponse(content=html, status_code=status, headers=dict(_NO_CACHE))
-
-
-# ── Most-visited media API ──────────────────────────────────────────────────────
-
-class MediaVisitRequest(BaseModel):
-    path: str = ""
-
-
-@app.get("/api/most-visited")
-def list_most_visited(request: Request, limit: int = Query(default=20, ge=1, le=100)):
-    user = get_current_user(request)
-    if not user:
-        return JSONResponse(status_code=401, content={"error": "Unauthorized"})
-    restricted = day_restricted_response(user)
-    if restricted:
-        return restricted
-
-    entries = load_media_visits().get(user, {})
-    ranked = sorted(
-        entries.items(),
-        key=lambda entry: (
-            int(entry[1].get("count", 0)),
-            entry[1].get("last_visited", ""),
-        ),
-        reverse=True,
-    )
-    media = []
-    for path, stats in ranked:
-        if not can_access_path(user, path) or not path.lower().endswith(_ALLOWED_EXT):
-            continue
-        if not os.path.isfile(secure_path(path)):
-            continue
-        media.append({
-            "path": media_url(path),
-            "count": int(stats.get("count", 0)),
-            "is_video": path.lower().endswith((".mp4", ".webm", ".mkv")),
-        })
-        if len(media) == limit:
-            break
-    return {"media": media}
-
-
-@app.post("/api/most-visited")
-def track_media_visit(body: MediaVisitRequest, request: Request):
-    user = get_current_user(request)
-    if not user:
-        return JSONResponse(status_code=401, content={"error": "Unauthorized"})
-    restricted = day_restricted_response(user)
-    if restricted:
-        return restricted
-
-    path = body.path.strip("/")
-    if not path or not path.lower().endswith(_ALLOWED_EXT) or not can_access_path(user, path):
-        return JSONResponse(status_code=403, content={"error": "Access denied"})
-    if not os.path.isfile(secure_path(path)):
-        return JSONResponse(status_code=404, content={"error": "Media not found"})
-
-    record_media_visit(user, path)
-    return {"status": "ok"}
 
 
 # ── Watch Progress API (resume playback) ────────────────────────────────────────

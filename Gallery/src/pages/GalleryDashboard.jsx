@@ -678,7 +678,7 @@ function MediaCard({ src, filename, isVideo, selected, onLightbox, onContextMenu
 /* ── Lightbox ────────────────────────────────────────────── */
 const SLIDESHOW_SPEEDS = [10, 15, 20, 25, 30];
 
-function Lightbox({ files, index, onClose, onPrev, onNext, slideshowInterval, setSlideshowInterval, folderTree, onFileRemoved, starredSet, onToggleStar, progressMap, onSaveProgress, onClearProgress, onVisit }) {
+function Lightbox({ files, index, onClose, onPrev, onNext, slideshowInterval, setSlideshowInterval, folderTree, onFileRemoved, starredSet, onToggleStar, progressMap, onSaveProgress, onClearProgress }) {
   const file = files[index];
   const [playing, setPlaying] = useState(false);
   const [showSpeedPicker, setShowSpeedPicker] = useState(false);
@@ -697,7 +697,6 @@ function Lightbox({ files, index, onClose, onPrev, onNext, slideshowInterval, se
 
   // ── Video resume state ────────────────────────────────
   const videoRef = useRef(null);
-  const lastVisitedPath = useRef(null);
   const [resumeChoicePending, setResumeChoicePending] = useState(false);
   const lastSavedAt = useRef(0);
 
@@ -711,12 +710,6 @@ function Lightbox({ files, index, onClose, onPrev, onNext, slideshowInterval, se
   const slashIdx = relPath.lastIndexOf("/");
   const srcDir   = slashIdx >= 0 ? relPath.slice(0, slashIdx) : "";
   const srcName  = slashIdx >= 0 ? relPath.slice(slashIdx + 1) : relPath;
-
-  useEffect(() => {
-    if (lastVisitedPath.current === relPath) return;
-    lastVisitedPath.current = relPath;
-    onVisit?.(relPath);
-  }, [relPath, onVisit]);
 
   const savedProgress = isVideo ? progressMap?.[relPath] : null;
 
@@ -2567,154 +2560,6 @@ function RandomPhotosWidget({
   );
 }
 
-function MostVisitedWidget({ media, loading, onOpen }) {
-  return (
-    <section style={{ ...mv.wrap, position: "relative" }} className="glass-card">
-      <div style={mv.header}>
-        <div style={rw.titleRow}>
-          <svg viewBox="0 0 20 20" fill="none" width="15" height="15" style={{ color: "var(--accent)", flexShrink: 0 }}>
-            <path d="M3 16V9m5 7V4m5 12v-5m5 5V7" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-          </svg>
-          <span style={rw.title}>Most Frequently Visited Media</span>
-        </div>
-      </div>
-
-      {loading && (
-        <div style={rw.loadingRow}>
-          <div className="loading-spinner" />
-          <span style={{ fontSize: "0.82rem", color: "var(--text-3)" }}>Loading…</span>
-        </div>
-      )}
-      {!loading && media.length === 0 && (
-        <div style={mv.empty}>Open photos or videos to see your most visited media here.</div>
-      )}
-      {!loading && media.length > 0 && (
-        <div style={mv.grid}>
-          {media.map((item, index) => (
-            <button
-              key={item.path}
-              type="button"
-              style={mv.card}
-              onClick={() => onOpen(index)}
-              title={`${mediaPathFromUrl(item.path).split("/").pop()} · ${item.count} visits`}
-            >
-              <span style={mv.thumb}>
-                {item.is_video ? (
-                  <span style={mv.videoThumb}>
-                    <svg viewBox="0 0 24 24" fill="none" width="28" height="28" aria-hidden="true">
-                      <rect x="3" y="5" width="18" height="14" rx="2" stroke="currentColor" strokeWidth="1.4" />
-                      <path d="m10 9 5 3-5 3V9z" fill="currentColor" />
-                    </svg>
-                  </span>
-                ) : (
-                  <img src={item.path} loading="lazy" decoding="async" alt="" style={mv.image} />
-                )}
-                <span style={mv.rank}>{index + 1}</span>
-              </span>
-              <span style={mv.meta}>
-                <span style={mv.name}>{mediaPathFromUrl(item.path).split("/").pop()}</span>
-                <span style={mv.count}>{item.count} visit{item.count !== 1 ? "s" : ""}</span>
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
-    </section>
-  );
-}
-
-const mv = {
-  wrap: {
-    borderRadius: 18,
-    overflow: "hidden",
-    marginBottom: 10,
-  },
-  header: {
-    display: "flex",
-    alignItems: "center",
-    padding: "12px 14px",
-    borderBottom: "1px solid var(--glass-border)",
-  },
-  empty: {
-    padding: "22px 14px",
-    color: "var(--text-3)",
-    fontSize: "0.84rem",
-    textAlign: "center",
-  },
-  grid: {
-    display: "grid",
-    gridTemplateColumns: "repeat(auto-fill, minmax(130px, 1fr))",
-    gap: 10,
-    padding: 12,
-  },
-  card: {
-    minWidth: 0,
-    padding: 0,
-    overflow: "hidden",
-    background: "var(--glass-bg)",
-    border: "1px solid var(--glass-border)",
-    borderRadius: 10,
-    color: "var(--text-1)",
-    fontFamily: "inherit",
-    textAlign: "left",
-    cursor: "pointer",
-  },
-  thumb: {
-    display: "block",
-    position: "relative",
-    width: "100%",
-    aspectRatio: "1",
-    overflow: "hidden",
-    background: "rgba(128,128,128,0.12)",
-  },
-  image: {
-    width: "100%",
-    height: "100%",
-    display: "block",
-    objectFit: "cover",
-  },
-  videoThumb: {
-    width: "100%",
-    height: "100%",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    background: "rgba(0,0,0,0.58)",
-    color: "rgba(255,255,255,0.9)",
-  },
-  rank: {
-    position: "absolute",
-    top: 6,
-    left: 6,
-    minWidth: 20,
-    height: 20,
-    display: "grid",
-    placeItems: "center",
-    borderRadius: 10,
-    background: "rgba(0,0,0,0.65)",
-    color: "#fff",
-    fontSize: "0.68rem",
-    fontWeight: 700,
-  },
-  meta: {
-    display: "flex",
-    flexDirection: "column",
-    gap: 3,
-    padding: "7px 8px",
-  },
-  name: {
-    overflow: "hidden",
-    whiteSpace: "nowrap",
-    textOverflow: "ellipsis",
-    fontSize: "0.74rem",
-    fontWeight: 600,
-  },
-  count: {
-    color: "var(--text-3)",
-    fontSize: "0.68rem",
-  },
-};
-
 const rw = {
   wrap: {
     borderRadius: 18,
@@ -2878,10 +2723,6 @@ export default function GalleryDashboard() {
   const [randomAvailable, setRandomAvailable] = useState(null); // total photos available for current folder selection
   const [randomCount, setRandomCount]         = useState(20);
   const [randomLoading, setRandomLoading]     = useState(false);
-  const [mostVisited, setMostVisited] = useState([]);
-  const [mostVisitedLoading, setMostVisitedLoading] = useState(false);
-  const [mostVisitedLightbox, setMostVisitedLightbox] = useState(null);
-  const [mostVisitedLightboxFiles, setMostVisitedLightboxFiles] = useState([]);
   const [randomLightbox, setRandomLightbox]   = useState(null); // index into randomPhotos
   const [folderShowcasePhotos, setFolderShowcasePhotos] = useState([]);
   const [folderShowcaseAvailable, setFolderShowcaseAvailable] = useState(null);
@@ -2972,41 +2813,6 @@ const { user, isAdmin } = useAuth();
   }, [isAdmin]);
 
   useEffect(() => { loadStarred(); }, [isAdmin]);
-
-  const loadMostVisited = useCallback(async () => {
-    if (!user) return;
-    setMostVisitedLoading(true);
-    try {
-      const res = await fetch("/api/most-visited");
-      if (res.ok) setMostVisited((await res.json()).media || []);
-      else console.error("Couldn't load most frequently visited media.", res.status);
-    } catch (error) {
-      console.error("Couldn't load most frequently visited media.", error);
-    } finally {
-      setMostVisitedLoading(false);
-    }
-  }, [user]);
-
-  useEffect(() => {
-    if (user && currentPath === "" && view === "folder") loadMostVisited();
-  }, [user, currentPath, view, loadMostVisited]);
-
-  const recordMediaVisit = useCallback(async (relPath) => {
-    try {
-      const res = await fetch("/api/most-visited", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: relPath }),
-      });
-      if (!res.ok) {
-        console.error("Couldn't record media visit.", res.status);
-        return;
-      }
-      if (currentPath === "") loadMostVisited();
-    } catch (error) {
-      console.error("Couldn't record media visit.", error);
-    }
-  }, [currentPath, loadMostVisited]);
 
   async function toggleStar(relPath) {
     try {
@@ -3937,17 +3743,6 @@ function handleTouchEnd() {
           />
         )}
 
-        {currentPath === "" && user && (
-          <MostVisitedWidget
-            media={mostVisited}
-            loading={mostVisitedLoading}
-            onOpen={(i) => {
-              setMostVisitedLightboxFiles(mostVisited.map((item) => item.path));
-              setMostVisitedLightbox(i);
-            }}
-          />
-        )}
-
         {/* ── Continue Watching Widget — home screen only, non-admin ── */}
         {currentPath === "" && !isAdmin && (
           <ContinueWatchingWidget
@@ -4209,7 +4004,6 @@ function handleTouchEnd() {
           progressMap={progressMap}
           onSaveProgress={saveWatchProgress}
           onClearProgress={clearWatchProgress}
-          onVisit={recordMediaVisit}
           onFileRemoved={() => {
             setLightboxIndex(null);
             loadMedia(currentPath);
@@ -4234,7 +4028,6 @@ function handleTouchEnd() {
           progressMap={progressMap}
           onSaveProgress={saveWatchProgress}
           onClearProgress={clearWatchProgress}
-          onVisit={recordMediaVisit}
           onFileRemoved={() => {
             setRandomLightbox(null);
             loadRandomPhotos(randomCount, randomFolders);
@@ -4257,7 +4050,6 @@ function handleTouchEnd() {
           progressMap={progressMap}
           onSaveProgress={saveWatchProgress}
           onClearProgress={clearWatchProgress}
-          onVisit={recordMediaVisit}
           onFileRemoved={() => {
             setFolderShowcaseLightbox(null);
             loadMedia(currentPath);
@@ -4281,7 +4073,6 @@ function handleTouchEnd() {
           progressMap={progressMap}
           onSaveProgress={saveWatchProgress}
           onClearProgress={clearWatchProgress}
-          onVisit={recordMediaVisit}
           onFileRemoved={() => {
             setStarredLightbox(null);
             loadStarred();
@@ -4305,7 +4096,6 @@ function handleTouchEnd() {
           progressMap={progressMap}
           onSaveProgress={saveWatchProgress}
           onClearProgress={clearWatchProgress}
-          onVisit={recordMediaVisit}
           onFileRemoved={() => {
             setAlbumLightbox(null);
             loadAlbumDetail(currentAlbumId);
@@ -4329,33 +4119,9 @@ function handleTouchEnd() {
           progressMap={progressMap}
           onSaveProgress={saveWatchProgress}
           onClearProgress={clearWatchProgress}
-          onVisit={recordMediaVisit}
           onFileRemoved={() => {
             setContinueLightbox(null);
             loadContinueWatching();
-          }}
-        />
-      )}
-
-      {mostVisitedLightbox !== null && (
-        <Lightbox
-          files={mostVisitedLightboxFiles}
-          index={mostVisitedLightbox}
-          onClose={() => setMostVisitedLightbox(null)}
-          onPrev={() => setMostVisitedLightbox((i) => (i - 1 + mostVisitedLightboxFiles.length) % mostVisitedLightboxFiles.length)}
-          onNext={() => setMostVisitedLightbox((i) => (i + 1) % mostVisitedLightboxFiles.length)}
-          slideshowInterval={slideshowInterval}
-          setSlideshowInterval={setSlideshowInterval}
-          folderTree={folderTree}
-          starredSet={starredSet}
-          onToggleStar={isAdmin ? null : toggleStar}
-          progressMap={progressMap}
-          onSaveProgress={saveWatchProgress}
-          onClearProgress={clearWatchProgress}
-          onVisit={recordMediaVisit}
-          onFileRemoved={() => {
-            setMostVisitedLightbox(null);
-            loadMostVisited();
           }}
         />
       )}
