@@ -3,13 +3,16 @@ import "./index.css";
 import Login from "./pages/Login";
 import GalleryDashboard from "./pages/GalleryDashboard";
 import AdminDashboard from "./pages/AdminDashboard";
+import Settings from "./pages/Settings";
 import NotFound from "./pages/NotFound";
 import { AuthProvider } from "./context/AuthContext";
+import { SettingsProvider } from "./context/SettingsContext";
 
 const PAGE_MAP = {
   login:   Login,
   gallery: GalleryDashboard,
   admin:   AdminDashboard,
+  settings: Settings,
   "404":   NotFound,
 };
 
@@ -18,6 +21,7 @@ export default function App() {
     const p = window.location.pathname;
     if (p.startsWith("/gallery")) return "gallery";
     if (p.startsWith("/admin"))   return "admin";
+    if (p.startsWith("/settings")) return "settings";
     if (p === "/404")             return "404";
     return "login";
   }
@@ -28,7 +32,9 @@ export default function App() {
   return (
     <ThemeProvider>
       <AuthProvider>
-        <Page />
+        <SettingsProvider>
+          <Page />
+        </SettingsProvider>
       </AuthProvider>
     </ThemeProvider>
   );

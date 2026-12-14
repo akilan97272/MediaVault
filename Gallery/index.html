@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>MediaVault</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link
@@ -12,8 +12,15 @@
   <!-- Theme applied before React hydrates to avoid flash -->
   <script>
     (function () {
-      const t = localStorage.getItem("mv-theme") || "dark";
-      document.documentElement.setAttribute("data-theme", t);
+      const preference = localStorage.getItem("mv-theme") || "system";
+      const valid = ["light", "dark", "system"].includes(preference);
+      const selected = valid ? preference : "system";
+      const resolved = selected === "system"
+        ? (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
+        : selected;
+      document.documentElement.setAttribute("data-theme", resolved);
+      document.documentElement.setAttribute("data-theme-preference", selected);
+      document.documentElement.style.colorScheme = resolved;
     })();
   </script>
 </head>

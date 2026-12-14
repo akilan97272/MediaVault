@@ -117,6 +117,13 @@ const KeyIcon = () => (
   </svg>
 );
 
+const GearIcon = () => (
+  <svg viewBox="0 0 20 20" fill="none" width="15" height="15">
+    <circle cx="10" cy="10" r="3" stroke="currentColor" strokeWidth="1.4" />
+    <path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+  </svg>
+);
+
 /* ── Change Password Modal ─────────────────────────────── */
 function ChangePasswordModal({ onClose }) {
   const [currentPass, setCurrentPass] = useState("");
@@ -357,6 +364,7 @@ function SidebarContent({
   activeView,
   onNavigateStarred,
   onNavigateAlbums,
+  onNavigateSettings,
 }) {
   const { toggleTheme } = useTheme();
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -464,6 +472,20 @@ function SidebarContent({
       {/* Spacer */}
       <div style={{ flex: 1 }} />
 
+      <div style={sidebarStyles.settingsSection}>
+        <button
+          type="button"
+          style={{
+            ...sidebarStyles.navBtn,
+            background: activeView === "settings" ? "var(--accent-bg)" : "transparent",
+            color: activeView === "settings" ? "var(--accent)" : "var(--text-2)",
+          }}
+          onClick={() => { onNavigateSettings?.(); onClose(); }}
+        >
+          <GearIcon /><span>Settings</span>
+        </button>
+      </div>
+
       {/* Footer */}
       <div style={sidebarStyles.footer}>
         {/* User row — clickable, pops menu upward */}
@@ -548,6 +570,7 @@ export default function Sidebar({
   onUpload, onCreateFolder, onManageUsers, onActivityLog,
   onBgContextMenu,
   activeView, onNavigateStarred, onNavigateAlbums,
+  onNavigateSettings,
 }){
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [adminMenuOpen, setAdminMenuOpen] = useState(false);
@@ -629,6 +652,7 @@ export default function Sidebar({
           activeView={activeView}
           onNavigateStarred={onNavigateStarred}
           onNavigateAlbums={onNavigateAlbums}
+          onNavigateSettings={onNavigateSettings}
         />
       </aside>
 
@@ -659,6 +683,7 @@ export default function Sidebar({
               activeView={activeView}
               onNavigateStarred={onNavigateStarred}
               onNavigateAlbums={onNavigateAlbums}
+              onNavigateSettings={onNavigateSettings}
             />
           </aside>
         </>
@@ -667,9 +692,11 @@ export default function Sidebar({
       <div
         style={{
           position: "fixed",
-          bottom: 16,
-          left: "50%",
-          transform: "translateX(-50%)",
+          bottom: "calc(12px + env(safe-area-inset-bottom))",
+          left: 12,
+          right: 12,
+          maxWidth: 520,
+          margin: "0 auto",
           display: "none",       // overridden to flex by .mv-bottom-nav
           flexDirection: "column",
           alignItems: "center",
@@ -795,6 +822,11 @@ export default function Sidebar({
             <span style={sidebarStyles.bottomNavLabel}>New Folder</span>
           </button>
 
+          <button style={sidebarStyles.bottomNavBtn} onClick={onNavigateSettings}>
+            <GearIcon />
+            <span style={sidebarStyles.bottomNavLabel}>Settings</span>
+          </button>
+
           <a href="/logout" style={{ textDecoration: "none" }}>
             <button style={{ ...sidebarStyles.bottomNavBtn, color: "var(--error)" }}>
               <LogoutIcon />
@@ -813,7 +845,7 @@ export default function Sidebar({
           />
           <div style={{
             position: "fixed",
-            bottom: 130,          // sits above the nav stack (user capsule + action capsule)
+            bottom: "calc(132px + env(safe-area-inset-bottom))",
             left: "50%",
             transform: "translateX(-50%)",
             width: "calc(100vw - 40px)",
@@ -913,11 +945,16 @@ export default function Sidebar({
 const sidebarStyles = {
   desktopSidebar: {
     position: "fixed",
-    top: 16,
-    left: 16,
-    bottom: 16,
-    width: 240,
-    borderRadius: 20,
+    top: 0,
+    left: 0,
+    bottom: 0,
+    width: 264,
+    borderRadius: 0,
+    borderTop: 0,
+    borderBottom: 0,
+    borderLeft: 0,
+    background: "var(--color-surface)",
+    boxShadow: "1px 0 0 var(--color-border)",
     display: "flex",
     flexDirection: "column",
     zIndex: 200,
@@ -925,11 +962,16 @@ const sidebarStyles = {
   },
   mobileSidebar: {
     position: "fixed",
-    top: 16,
-    left: 16,
-    bottom: 16,
-    width: 260,
-    borderRadius: 20,
+    top: 0,
+    left: 0,
+    bottom: 0,
+    width: "min(320px, calc(100vw - 32px))",
+    borderRadius: 0,
+    borderTop: 0,
+    borderBottom: 0,
+    borderLeft: 0,
+    paddingTop: "env(safe-area-inset-top)",
+    paddingBottom: "env(safe-area-inset-bottom)",
     display: "flex",
     flexDirection: "column",
     zIndex: 310,
@@ -938,8 +980,7 @@ const sidebarStyles = {
   overlay: {
     position: "fixed",
     inset: 0,
-    background: "rgba(0,0,0,0.5)",
-    backdropFilter: "blur(4px)",
+    background: "rgba(17,18,22,0.55)",
     zIndex: 300,
   },
   inner: {
@@ -1018,6 +1059,11 @@ const sidebarStyles = {
   footer: {
     borderTop: "1px solid var(--glass-border)",
     padding: "12px 14px",
+    flexShrink: 0,
+  },
+  settingsSection: {
+    borderTop: "1px solid var(--glass-border)",
+    padding: "8px 0",
     flexShrink: 0,
   },
   userRow: {
@@ -1101,8 +1147,9 @@ const sidebarStyles = {
     alignItems: "center",
     gap: 0,
     padding: "8px 12px",
-    borderRadius: 999,
-    width: "auto",
+    borderRadius: 14,
+    width: "100%",
+    justifyContent: "space-around",
   },
   bottomNavBtn: {
     display: "flex",

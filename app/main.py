@@ -12,7 +12,7 @@ import mimetypes
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Form, File, UploadFile, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool
 from fastapi.params import Query
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -176,6 +176,43 @@ def is_allowed_today(username: str) -> bool:
     if not cfg or not cfg.get("enabled", False):
         return True
     return datetime.now().weekday() in cfg.get("allowed_days", [])
+
+
+# ── User settings ─────────────────────────────────────────────────────────────
+
+SETTINGS_FILE = JSON_DIR / "settings.json"
+DEFAULT_SETTINGS = {
+    "enablePasswordProtection": True,
+    "enableFolderShowcase": True,
+}
+
+_settings_cache: dict | None = None
+_settings_lock = threading.Lock()
+
+
+def load_settings() -> dict:
+    global _settings_cache
+    if _settings_cache is not None:
+        return _settings_cache
+    with _settings_lock:
+        if _settings_cache is None:
+            if SETTINGS_FILE.exists():
+                with open(SETTINGS_FILE) as f:
+                    _settings_cache = json.load(f)
+            else:
+                _settings_cache = {}
+    return _settings_cache
+
+
+def save_settings(settings: dict) -> None:
+    global _settings_cache
+    with _settings_lock:
+        SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = SETTINGS_FILE.with_suffix(".json.tmp")
+        with open(tmp, "w") as f:
+            json.dump(settings, f, separators=(",", ":"))
+        os.replace(tmp, SETTINGS_FILE)
+        _settings_cache = settings
 
 
 # ── Activity Log ──────────────────────────────────────────────────────────────
@@ -1012,6 +1049,17 @@ def gallery_page(request: Request):
     return page("gallery", user=user)   # <-- pass user
 
 
+@app.get("/settings")
+def settings_page(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return page("404", 404)
+    if not is_allowed_today(user):
+        day = _DAY_NAMES[datetime.now().weekday()]
+        return RedirectResponse(f"/?error=day&day={day}", status_code=302)
+    return page("settings", user=user)
+
+
 @app.get("/admin")
 def admin_page(request: Request):
     user = get_current_user(request)
@@ -1128,6 +1176,11 @@ def delete_user(username: str, request: Request):
     new = dict(users)
     del new[username]
     save_users(new)
+    settings = load_settings()
+    if username in settings:
+        next_settings = dict(settings)
+        del next_settings[username]
+        save_settings(next_settings)
     return {"status": "deleted"}
 
 # ── Password management ───────────────────────────────────────────────────────
@@ -1997,11 +2050,48 @@ def shared_items(request: Request, path: str = "shared"):
 
 
 
+@app.get("/api/me")
 def me(request: Request):
     user = get_current_user(request)
     if not user:
         return JSONResponse(status_code=401, content={"error": "Unauthorized"})
     return {"username": user, "is_admin": user == "admin"}
+
+
+class SettingsRequest(BaseModel):
+    enablePasswordProtection: StrictBool | None = None
+    enableFolderShowcase: StrictBool | None = None
+
+
+@app.get("/api/settings")
+def get_settings(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return JSONResponse(status_code=401, content={"error": "Unauthorized"})
+    current = load_settings().get(user, DEFAULT_SETTINGS)
+    return {
+        "enablePasswordProtection": current.get("enablePasswordProtection", True),
+        "enableFolderShowcase": current.get("enableFolderShowcase", True),
+    }
+
+
+@app.put("/api/settings")
+def update_settings(body: SettingsRequest, request: Request):
+    user = get_current_user(request)
+    if not user:
+        return JSONResponse(status_code=401, content={"error": "Unauthorized"})
+
+    updates = body.dict(exclude_none=True)
+    if not updates:
+        return get_settings(request)
+
+    settings = load_settings()
+    current = dict(settings.get(user, DEFAULT_SETTINGS))
+    current.update(updates)
+    next_settings = dict(settings)
+    next_settings[user] = current
+    save_settings(next_settings)
+    return current
 
 @app.get("/api/random-photos")
 async def random_photos(

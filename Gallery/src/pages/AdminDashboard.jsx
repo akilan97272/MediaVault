@@ -96,13 +96,14 @@ function ActivityItem({ event }) {
 }
 
 /* ── Modal: User Manager ────────────────────────────────── */
-function UserManagerModal({ onClose }) {
+function UserManagerModal({ onClose, userStats = {} }) {
   const [users, setUsers]               = useState([]);
   const [restrictions, setRestrictions] = useState({});
   const [newUser, setNewUser]           = useState("");
   const [newPass, setNewPass]           = useState("");
   const [msg, setMsg]                   = useState({ type: "", text: "" });
   const [savingUser, setSavingUser]     = useState(null);
+  const [dirtyUsers, setDirtyUsers]      = useState(new Set());
 
   useEffect(() => { loadUsers(); loadRestrictions(); }, []);
 
@@ -147,9 +148,14 @@ function UserManagerModal({ onClose }) {
     return restrictions[username] || { enabled: false, allowed_days: [] };
   }
 
-  async function saveRestriction(username, next) {
-    setSavingUser(username);
+  function updateRestrictionDraft(username, next) {
     setRestrictions((prev) => ({ ...prev, [username]: next }));
+    setDirtyUsers((prev) => new Set(prev).add(username));
+  }
+
+  async function saveRestriction(username) {
+    const next = getRestriction(username);
+    setSavingUser(username);
     try {
       const res = await fetch(`/api/restrictions/${username}`, {
         method: "POST",
@@ -160,6 +166,13 @@ function UserManagerModal({ onClose }) {
         const d = await res.json().catch(() => ({}));
         setMsg({ type: "error", text: d.error || "Failed to update restriction" });
         loadRestrictions();
+      } else {
+        setDirtyUsers((prev) => {
+          const nextDirty = new Set(prev);
+          nextDirty.delete(username);
+          return nextDirty;
+        });
+        setMsg({ type: "success", text: `Restrictions updated for "${username}"` });
       }
     } catch {
       setMsg({ type: "error", text: "Network error updating restriction" });
@@ -171,7 +184,7 @@ function UserManagerModal({ onClose }) {
 
   function toggleEnabled(username) {
     const cur = getRestriction(username);
-    saveRestriction(username, { ...cur, enabled: !cur.enabled });
+    updateRestrictionDraft(username, { ...cur, enabled: !cur.enabled });
   }
 
   function toggleDay(username, dayIdx) {
@@ -180,7 +193,16 @@ function UserManagerModal({ onClose }) {
     const allowed_days = has
       ? cur.allowed_days.filter((d) => d !== dayIdx)
       : [...cur.allowed_days, dayIdx].sort();
-    saveRestriction(username, { ...cur, allowed_days });
+    updateRestrictionDraft(username, { ...cur, allowed_days });
+  }
+
+  function cancelRestriction(username) {
+    setDirtyUsers((prev) => {
+      const next = new Set(prev);
+      next.delete(username);
+      return next;
+    });
+    loadRestrictions();
   }
 
   async function clearRestriction(username) {
@@ -191,6 +213,11 @@ function UserManagerModal({ onClose }) {
         setRestrictions((prev) => {
           const next = { ...prev };
           delete next[username];
+          return next;
+        });
+        setDirtyUsers((prev) => {
+          const next = new Set(prev);
+          next.delete(username);
           return next;
         });
       }
@@ -227,12 +254,20 @@ function UserManagerModal({ onClose }) {
             {users.filter(u => u !== "admin").map((u) => {
               const r = getRestriction(u);
               const saving = savingUser === u;
+              const dirty = dirtyUsers.has(u);
+              const stat = userStats[u] || {};
               return (
                 <div key={u} style={um.userCard}>
                   <div style={um.userTopRow}>
                     <div style={um.userNameWrap}>
                       <div style={um.avatar}>{u[0]?.toUpperCase()}</div>
                       <span style={um.userName}>{u}</span>
+                      <span style={{
+                        ...um.status,
+                        color: r.enabled ? "var(--color-danger)" : "var(--color-success)",
+                      }}>
+                        {r.enabled ? "Restricted" : "Active"}
+                      </span>
                     </div>
                     <button onClick={() => deleteUser(u)} style={um.deleteBtn}>
                       <svg viewBox="0 0 20 20" fill="none" width="13" height="13">
@@ -240,6 +275,11 @@ function UserManagerModal({ onClose }) {
                       </svg>
                       Delete
                     </button>
+                  </div>
+
+                  <div style={um.userMeta}>
+                    <span>{fmtSize(stat.size || 0)} storage</span>
+                    <span>{stat.files || 0} file{stat.files !== 1 ? "s" : ""}</span>
                   </div>
 
                   <div style={um.restrictionRow}>
@@ -254,7 +294,7 @@ function UserManagerModal({ onClose }) {
                     >
                       <span style={{
                         ...um.toggleKnob,
-                        transform: r.enabled ? "translateX(16px)" : "translateX(0px)",
+                        transform: r.enabled ? "translateX(20px)" : "translateX(0px)",
                       }} />
                     </button>
                     <span style={um.restrictionLabel}>
@@ -291,6 +331,22 @@ function UserManagerModal({ onClose }) {
                       })}
                     </div>
                   )}
+
+                  {dirty && (
+                    <div style={um.actionRow}>
+                      <button
+                        type="button"
+                        className="glass-btn-accent"
+                        onClick={() => saveRestriction(u)}
+                        disabled={saving}
+                      >
+                        {saving ? "Saving…" : "Save"}
+                      </button>
+                      <button type="button" style={um.cancelBtn} onClick={() => cancelRestriction(u)} disabled={saving}>
+                        Cancel
+                      </button>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -319,6 +375,19 @@ const um = {
     flexShrink: 0,
   },
   userName: { fontSize: "0.9rem", fontWeight: 600, color: "var(--text-1)" },
+  status: {
+    padding: "2px 8px",
+    borderRadius: 999,
+    background: "var(--color-elevated)",
+    fontSize: "0.68rem",
+    fontWeight: 700,
+  },
+  userMeta: {
+    display: "flex",
+    gap: 12,
+    color: "var(--color-text-secondary)",
+    fontSize: "0.76rem",
+  },
   deleteBtn: {
     display: "flex", alignItems: "center", gap: 5,
     background: "rgba(255,107,107,0.1)",
@@ -333,13 +402,13 @@ const um = {
     flexWrap: "wrap",
   },
   toggle: {
-    width: 34, height: 18, borderRadius: 999,
+    width: 44, height: 24, borderRadius: 999,
     border: "none", cursor: "pointer", position: "relative",
     padding: 0, transition: "background 0.2s", flexShrink: 0,
   },
   toggleKnob: {
     position: "absolute", top: 2, left: 2,
-    width: 14, height: 14, borderRadius: "50%",
+    width: 20, height: 20, borderRadius: "50%",
     background: "#fff",
     boxShadow: "0 1px 3px rgba(0,0,0,0.3)",
     transition: "transform 0.2s",
@@ -354,9 +423,24 @@ const um = {
   },
   dayRow: { display: "flex", gap: 6, flexWrap: "wrap", paddingTop: 4 },
   dayChip: {
-    padding: "5px 12px", borderRadius: 999,
+    minHeight: 44, padding: "0 14px", borderRadius: 999,
     cursor: "pointer", fontSize: "0.76rem", fontFamily: "inherit",
     transition: "all 0.15s",
+  },
+  actionRow: {
+    display: "flex",
+    alignItems: "center",
+    gap: 8,
+    paddingTop: 4,
+  },
+  cancelBtn: {
+    minHeight: 44,
+    padding: "0 12px",
+    background: "transparent",
+    border: "1px solid var(--color-border)",
+    borderRadius: "var(--radius-md)",
+    color: "var(--color-text-secondary)",
+    cursor: "pointer",
   },
 };
 
@@ -364,6 +448,7 @@ const um = {
 function ActivityLogModal({ onClose }) {
   const [activity, setActivity] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
   useEffect(() => {
     fetch("/api/activity-log")
@@ -378,15 +463,18 @@ function ActivityLogModal({ onClose }) {
             ? `${e.device_info.browser || ""} · ${e.device_info.os || ""} · ${e.device_info.device_type || ""}`
             : (e.device || "—"),
           action: e.success === false ? "failed" : (e.action || "login"),
-        })));
+        })).sort((a, b) => new Date(b.ts) - new Date(a.ts)));
       })
-      .catch((err) => console.error("[ActivityLogModal]", err))
+      .catch((err) => {
+        console.error("[ActivityLogModal]", err);
+        setError("Couldn't load activity.");
+      })
       .finally(() => setLoading(false));
   }, []);
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="glass-modal" onClick={(e) => e.stopPropagation()}>
+      <div className="glass-modal" style={{ maxWidth: 900 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h2>Login Activity Log</h2>
           <button className="modal-close" onClick={onClose}>✕</button>
@@ -394,35 +482,74 @@ function ActivityLogModal({ onClose }) {
         <div className="modal-body">
           <p style={{ fontSize: "0.82rem", color: "var(--text-3)" }}>Device Connection History</p>
           {loading && <div style={{ display: "flex", justifyContent: "center", padding: 24 }}><div className="loading-spinner" /></div>}
+          {error && <div className="error-pill">{error}</div>}
           {!loading && activity.length === 0 && <p style={{ color: "var(--text-3)", fontSize: "0.86rem", textAlign: "center", padding: 24 }}>No activity recorded yet</p>}
-          {activity.map((a, i) => (
-            <div key={i} style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "10px 0", borderBottom: "1px solid var(--glass-border)" }}>
-              <div style={{
-                width: 8, height: 8, borderRadius: "50%",
-                background: a.action === "failed" ? "var(--error)" : "#4dd9ac",
-                marginTop: 5, flexShrink: 0,
-                boxShadow: `0 0 6px ${a.action === "failed" ? "rgba(255,107,107,0.5)" : "rgba(77,217,172,0.5)"}`,
-              }} />
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: "0.84rem", fontWeight: 600, color: "var(--text-1)" }}>
-                  {a.user} <span style={{ fontWeight: 400, color: "var(--text-3)" }}>
-                    {a.action === "failed" ? "failed to log in" : `logged in (${a.action})`}
-                  </span>
-                </div>
-                <div style={{ fontSize: "0.74rem", color: "var(--text-3)", marginTop: 2, overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" }}>
-                  {a.device} · {a.ip}
-                </div>
+          {!loading && activity.length > 0 && (
+            <div style={al.table}>
+              <div style={al.header}>
+                <span>User</span>
+                <span>Device</span>
+                <span>IP address</span>
+                <span>Timestamp</span>
               </div>
-              <div style={{ fontSize: "0.72rem", color: "var(--text-3)", whiteSpace: "nowrap", flexShrink: 0, marginTop: 2 }}>
-                {timeAgo(a.ts)}
-              </div>
+              {activity.map((a, i) => (
+                <div key={i} style={al.row}>
+                  <span style={al.userCell}>{a.user}</span>
+                  <span style={al.cell}>{a.device}</span>
+                  <span style={al.cell}>{a.ip}</span>
+                  <span style={al.timestamp}>{fmtDateTime(a.ts)}</span>
+                </div>
+              ))}
             </div>
-          ))}
+          )}
         </div>
       </div>
     </div>
   );
 }
+
+const al = {
+  table: {
+    minWidth: 720,
+    border: "1px solid var(--color-border)",
+    borderRadius: "var(--radius-lg)",
+    overflow: "hidden",
+  },
+  header: {
+    display: "grid",
+    gridTemplateColumns: "1fr 2fr 1fr 1.3fr",
+    gap: 12,
+    padding: "10px 12px",
+    background: "var(--color-elevated)",
+    color: "var(--color-text-secondary)",
+    fontSize: "0.72rem",
+    fontWeight: 700,
+    textTransform: "uppercase",
+    letterSpacing: "0.05em",
+  },
+  row: {
+    display: "grid",
+    gridTemplateColumns: "1fr 2fr 1fr 1.3fr",
+    gap: 12,
+    alignItems: "center",
+    padding: "12px",
+    borderTop: "1px solid var(--color-border)",
+  },
+  userCell: {
+    color: "var(--color-text)",
+    fontWeight: 650,
+  },
+  cell: {
+    color: "var(--color-text-secondary)",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  },
+  timestamp: {
+    color: "var(--color-text-secondary)",
+    fontSize: "0.78rem",
+  },
+};
 
 /* ── Mobile Capsule TopBar ─────────────────────────────── */
 const ADMIN_HINT_KEY = "mv-admin-hint-seen";
@@ -537,17 +664,23 @@ export default function AdminDashboard() {
   const { toggleTheme } = useTheme();
   const [data, setData]       = useState(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError]     = useState("");
   const [spinning, setSpinning] = useState(false);
   const [showUserManager, setShowUserManager] = useState(false);
   const [showActivityLog, setShowActivityLog] = useState(false);
 
   const loadDashboard = useCallback(async () => {
     setSpinning(true);
+    setError("");
     try {
       const res = await fetch("/api/admin/stats");
       if (res.status === 403) { window.location.href = "/gallery"; return; }
+      if (!res.ok) throw new Error("Couldn't load admin dashboard.");
       setData(await res.json());
-    } catch (e) { console.error(e); }
+    } catch (e) {
+      console.error(e);
+      setError(e.message || "Couldn't load admin dashboard.");
+    }
     finally { setLoading(false); setSpinning(false); }
   }, []);
 
@@ -596,6 +729,12 @@ export default function AdminDashboard() {
       <AdminTopBar />
 
       <div style={s.wrap} className="adm-wrap">
+        {error && (
+          <div className="error-pill">
+            <span>{error}</span>
+            <button type="button" className="glass-btn-accent" onClick={loadDashboard}>Retry</button>
+          </div>
+        )}
 
         {/* ── Desktop header ── */}
         <div className="glass-card adm-header" style={s.header}>
@@ -675,7 +814,12 @@ export default function AdminDashboard() {
           </a>
         </div>
 
-        {showUserManager && <UserManagerModal onClose={() => setShowUserManager(false)} />}
+        {showUserManager && (
+          <UserManagerModal
+            onClose={() => setShowUserManager(false)}
+            userStats={data?.user_stats || {}}
+          />
+        )}
         {showActivityLog && <ActivityLogModal onClose={() => setShowActivityLog(false)} />}
 
         {/* ── Stat Cards ── */}
@@ -834,13 +978,12 @@ const s = {
     gap: 14,
   },
   statCard: {
-    padding: "20px 18px", borderRadius: 18,
+    padding: "20px 18px",
     display: "flex", alignItems: "center", gap: 14,
-    background: "var(--glass-bg)",
-    backdropFilter: "blur(var(--glass-blur)) saturate(180%)",
-    WebkitBackdropFilter: "blur(var(--glass-blur)) saturate(180%)",
-    border: "1px solid var(--glass-border)",
-    boxShadow: "0 1px 0 var(--glass-shine) inset, 0 8px 24px var(--glass-shadow)",
+    background: "var(--color-surface)",
+    border: "1px solid var(--color-border)",
+    borderRadius: "var(--radius-lg)",
+    boxShadow: "var(--shadow-sm)",
     transition: "transform 0.2s, box-shadow 0.2s",
   },
   statIcon: {
@@ -850,8 +993,8 @@ const s = {
   statVal: { fontSize: "1.75rem", fontWeight: 700, color: "var(--text-1)", lineHeight: 1, letterSpacing: "-0.5px" },
   statLbl: { fontSize: "0.7rem", color: "var(--text-3)", marginTop: 4, fontWeight: 500, textTransform: "uppercase", letterSpacing: "0.06em" },
   midGrid: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 },
-  panel: { borderRadius: 18, overflow: "hidden" },
-  filesPanel: { borderRadius: 18, overflow: "hidden" },
+  panel: { borderRadius: "var(--radius-lg)", overflow: "hidden" },
+  filesPanel: { borderRadius: "var(--radius-lg)", overflow: "hidden" },
   panelHead: {
     display: "flex", alignItems: "center", justifyContent: "space-between",
     padding: "14px 16px", borderBottom: "1px solid var(--glass-border)",

@@ -4,6 +4,7 @@ import BaseLayout from "../components/BaseLayout";
 import Sidebar from "../components/Sidebar";
 import TopBar from "../components/TopBar";
 import { useAuth } from "../context/AuthContext";
+import { useSettings } from "../context/SettingsContext";
 
 const PAGE_SIZE = 40;
 
@@ -321,7 +322,7 @@ const fm = {
 };
 
 /* ── Shared Folder Grid — rich cards with uploader/date/size/download ── */
-function SharedFolderGrid({ folders, items, loading, starredSet, onToggleStar, onOpenFolder, onOpenLightbox, onDelete, onFolderContextMenu }) {
+function SharedFolderGrid({ folders, items, loading, starredSet, onToggleStar, onOpenFolder, onOpenLightbox, onDelete, onFolderContextMenu, currentPath }) {
   function fmtSize(bytes) {
     if (!bytes) return "0 B";
     const units = ["B", "KB", "MB", "GB"];
@@ -336,7 +337,17 @@ function SharedFolderGrid({ folders, items, loading, starredSet, onToggleStar, o
   }
 
   return (
-    <main style={sf.grid}>
+    <div>
+      <div style={sf.header}>
+        <div>
+          <h2 style={sf.title}>Shared Library</h2>
+          <p style={sf.subtitle}>
+            {currentPath === "shared" ? "Shared root" : currentPath.replace(/^shared\/?/, "")}
+          </p>
+        </div>
+        <span style={sf.badge}>Shared</span>
+      </div>
+      <main style={sf.grid}>
       {loading && (
         <div style={gs.loadingState}>
           <div className="loading-spinner" />
@@ -424,11 +435,38 @@ function SharedFolderGrid({ folders, items, loading, starredSet, onToggleStar, o
           </div>
         );
       })}
-    </main>
+      </main>
+    </div>
   );
 }
 
 const sf = {
+  header: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+    padding: "14px 2px",
+  },
+  title: {
+    margin: 0,
+    fontSize: "1.2rem",
+    color: "var(--color-text)",
+  },
+  subtitle: {
+    margin: "4px 0 0",
+    color: "var(--color-text-secondary)",
+    fontSize: "0.82rem",
+  },
+  badge: {
+    padding: "5px 10px",
+    background: "var(--folder-shared-fill)",
+    border: "1px solid var(--folder-shared-stroke)",
+    borderRadius: "var(--radius-pill)",
+    color: "var(--folder-shared-stroke)",
+    fontSize: "0.72rem",
+    fontWeight: 700,
+  },
   grid: {
     display: "grid",
     gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))",
@@ -608,9 +646,10 @@ function FolderCard({ name, onClick, onContextMenu, selected, shared }) {
 }
 
 /* ── Media Card ──────────────────────────────────────────── */
-function MediaCard({ src, filename, isVideo, selected, onLightbox, onContextMenu, starred, onToggleStar }) {
+function MediaCard({ src, filename, isVideo, selected, onLightbox, onContextMenu, starred, onToggleStar, layout = "grid" }) {
   const longPressTimer = useRef(null);
   const didLongPress   = useRef(false);
+  const [duration, setDuration] = useState(null);
 
   function startLongPress(e) {
     didLongPress.current = false;
@@ -626,9 +665,20 @@ function MediaCard({ src, filename, isVideo, selected, onLightbox, onContextMenu
     clearTimeout(longPressTimer.current);
   }
 
+  function formatDuration(seconds) {
+    if (!Number.isFinite(seconds)) return "";
+    const minutes = Math.floor(seconds / 60);
+    const remainder = Math.floor(seconds % 60);
+    return `${minutes}:${remainder.toString().padStart(2, "0")}`;
+  }
+
   return (
     <div
-      style={{ ...gs.mediaCard, ...(selected ? gs.mediaCardSelected : {}) }}
+      style={{
+        ...gs.mediaCard,
+        ...(layout === "masonry" ? gs.mediaCardMasonry : {}),
+        ...(selected ? gs.mediaCardSelected : {}),
+      }}
       onClick={(e) => {
         if (didLongPress.current) { didLongPress.current = false; return; }
         onLightbox();
@@ -639,13 +689,31 @@ function MediaCard({ src, filename, isVideo, selected, onLightbox, onContextMenu
       onTouchMove={cancelLongPress}
     >
       {isVideo ? (
-        <div style={gs.videoThumb}>
-          <svg viewBox="0 0 24 24" fill="none" width="28" height="28" style={{ color: "rgba(255,255,255,0.85)" }}>
-            <polygon points="6,4 20,12 6,20" fill="currentColor" />
-          </svg>
-        </div>
+        <>
+          <video
+            src={src}
+            muted
+            preload="metadata"
+            playsInline
+            onLoadedMetadata={(event) => setDuration(event.currentTarget.duration)}
+            style={layout === "masonry" ? gs.videoMasonry : gs.videoUniform}
+          />
+          <div style={gs.videoPlayOverlay}>
+            <svg viewBox="0 0 24 24" fill="none" width="28" height="28" style={{ color: "rgba(255,255,255,0.9)" }}>
+              <polygon points="6,4 20,12 6,20" fill="currentColor" />
+            </svg>
+          </div>
+          {duration && <span style={gs.videoDuration}>{formatDuration(duration)}</span>}
+        </>
       ) : (
-        <img src={src} loading="lazy" decoding="async" style={gs.mediaImg} alt="" draggable="false" />
+        <img
+          src={src}
+          loading="lazy"
+          decoding="async"
+          style={layout === "masonry" ? gs.mediaImgMasonry : gs.mediaImg}
+          alt={filename}
+          draggable="false"
+        />
       )}
 
       {/* Selection indicator — only shows when selected */}
@@ -682,6 +750,7 @@ function Lightbox({ files, index, onClose, onPrev, onNext, slideshowInterval, se
   const file = files[index];
   const [playing, setPlaying] = useState(false);
   const [showSpeedPicker, setShowSpeedPicker] = useState(false);
+  const [controlsVisible, setControlsVisible] = useState(true);
   const timerRef = useRef(null);
   // ── Zoom & pan state ─────────────────────────────────
   const [zoom, setZoom]           = useState(1);
@@ -712,6 +781,14 @@ function Lightbox({ files, index, onClose, onPrev, onNext, slideshowInterval, se
   const srcName  = slashIdx >= 0 ? relPath.slice(slashIdx + 1) : relPath;
 
   const savedProgress = isVideo ? progressMap?.[relPath] : null;
+
+  useEffect(() => {
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, []);
 
   // Whenever we land on a new video, decide whether to ask "resume or start
   // over?" before it starts playing.
@@ -859,6 +936,7 @@ function Lightbox({ files, index, onClose, onPrev, onNext, slideshowInterval, se
   const SWIPE_THRESHOLD = 50; // px — minimum horizontal travel to count as a swipe
 
   function handleTouchStart(e) {
+    if (isVideo) return;
     if (e.touches.length === 2) {
       pinchState.current = { active: true, startDist: getTouchDist(e.touches), startZoom: zoom };
     } else if (e.touches.length === 1 && zoom > 1) {
@@ -869,6 +947,7 @@ function Lightbox({ files, index, onClose, onPrev, onNext, slideshowInterval, se
     }
   }
   function handleTouchMove(e) {
+    if (isVideo) return;
     if (pinchState.current.active && e.touches.length === 2) {
       const next = Math.min(Math.max(pinchState.current.startZoom * (getTouchDist(e.touches) / pinchState.current.startDist), 1), 5);
       setZoom(next);
@@ -884,6 +963,7 @@ function Lightbox({ files, index, onClose, onPrev, onNext, slideshowInterval, se
     }
   }
   function handleTouchEnd() {
+    if (isVideo) return;
     pinchState.current.active   = false;
     dragState.current.dragging  = false;
 
@@ -900,12 +980,57 @@ function Lightbox({ files, index, onClose, onPrev, onNext, slideshowInterval, se
   return (
     <div
       style={lb.overlay}
-      onClick={() => { setPlaying(false); onClose(); }}
+      onClick={() => setControlsVisible((visible) => !visible)}
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}
     >
+      <style>{`
+        @media (max-width: 767px) {
+          .mv-lightbox-content {
+            max-width: 100vw !important;
+            max-height: calc(100dvh - 120px) !important;
+          }
+          .mv-lightbox-media {
+            max-width: 100vw !important;
+            max-height: calc(100dvh - 120px) !important;
+            border-radius: 0 !important;
+          }
+          .mv-lightbox-nav { display: none !important; }
+          .mv-lightbox-mobile-toolbar { display: flex !important; }
+        }
+        @media (min-width: 768px) {
+          .mv-lightbox-mobile-toolbar { display: none !important; }
+        }
+      `}</style>
+
+      {/* ── Top-left close + filename ── */}
+      <div
+        style={{
+          ...lb.topLeft,
+          opacity: controlsVisible ? 1 : 0,
+          pointerEvents: controlsVisible ? "auto" : "none",
+        }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <button
+          style={lb.iconBtn}
+          onClick={() => { setPlaying(false); onClose(); }}
+          aria-label="Close media viewer"
+          title="Close"
+        >
+          ✕
+        </button>
+        <span style={lb.filename}>{srcName}</span>
+      </div>
 
       {/* ── Top-right buttons ── */}
-      <div style={lb.topRight} onClick={(e) => e.stopPropagation()}>
+      <div
+        style={{
+          ...lb.topRight,
+          opacity: controlsVisible ? 1 : 0,
+          pointerEvents: controlsVisible ? "auto" : "none",
+        }}
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Star / Unstar */}
         {onToggleStar && (
           <button
@@ -1021,8 +1146,6 @@ function Lightbox({ files, index, onClose, onPrev, onNext, slideshowInterval, se
           </div>
         )}
 
-        {/* Close */}
-        <button style={lb.iconBtn} onClick={() => { setPlaying(false); onClose(); }}>✕</button>
       </div>
 
       {/* Progress bar when slideshow playing */}
@@ -1039,26 +1162,30 @@ function Lightbox({ files, index, onClose, onPrev, onNext, slideshowInterval, se
       )}
 
       {/* Nav arrows */}
-      <button style={{ ...lb.navBtn, left: 12 }} onClick={(e) => { e.stopPropagation(); onPrev(); }}>‹</button>
-      <button style={{ ...lb.navBtn, right: 12 }} onClick={(e) => { e.stopPropagation(); onNext(); }}>›</button>
+      <button className="mv-lightbox-nav" style={{ ...lb.navBtn, left: 12 }} onClick={(e) => { e.stopPropagation(); onPrev(); }}>‹</button>
+      <button className="mv-lightbox-nav" style={{ ...lb.navBtn, right: 12 }} onClick={(e) => { e.stopPropagation(); onNext(); }}>›</button>
 
       {/* Media */}
       <div
+        className="mv-lightbox-content"
         style={{
           ...lb.content,
           overflow: "visible",
           cursor: !isVideo && zoom > 1 ? (dragState.current.dragging ? "grabbing" : "grab") : "default",
         }}
-        onClick={(e) => e.stopPropagation()}
-        onWheel={handleWheel}
-        onDoubleClick={handleDoubleClick}
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-        onMouseLeave={handleMouseUp}
-        onTouchStart={handleTouchStart}
-        onTouchMove={handleTouchMove}
-        onTouchEnd={handleTouchEnd}
+        onClick={(e) => {
+          e.stopPropagation();
+          setControlsVisible((visible) => !visible);
+        }}
+        onWheel={isVideo ? undefined : handleWheel}
+        onDoubleClick={isVideo ? undefined : handleDoubleClick}
+        onMouseDown={isVideo ? undefined : handleMouseDown}
+        onMouseMove={isVideo ? undefined : handleMouseMove}
+        onMouseUp={isVideo ? undefined : handleMouseUp}
+        onMouseLeave={isVideo ? undefined : handleMouseUp}
+        onTouchStart={isVideo ? undefined : handleTouchStart}
+        onTouchMove={isVideo ? undefined : handleTouchMove}
+        onTouchEnd={isVideo ? undefined : handleTouchEnd}
       >
       {isVideo
           ? (
@@ -1067,6 +1194,7 @@ function Lightbox({ files, index, onClose, onPrev, onNext, slideshowInterval, se
                 ref={videoRef}
                 src={file}
                 controls
+                className="mv-lightbox-media"
                 style={lb.media}
                 onTimeUpdate={() => reportProgress(false)}
                 onPause={() => reportProgress(true)}
@@ -1095,6 +1223,7 @@ function Lightbox({ files, index, onClose, onPrev, onNext, slideshowInterval, se
             <img
               src={file}
               alt=""
+              className="mv-lightbox-media"
               style={{
                 ...lb.media,
                 transform: `translate(${panOffset.x}px, ${panOffset.y}px) scale(${zoom})`,
@@ -1110,6 +1239,20 @@ function Lightbox({ files, index, onClose, onPrev, onNext, slideshowInterval, se
       {/* Counter */}
       <div style={lb.counter}>
         {index + 1} / {files.length}
+      </div>
+
+      <div
+        className="mv-lightbox-mobile-toolbar"
+        style={{
+          ...lb.mobileToolbar,
+          opacity: controlsVisible ? 1 : 0,
+          pointerEvents: controlsVisible ? "auto" : "none",
+        }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <button style={lb.mobileToolbarBtn} onClick={onPrev} aria-label="Previous media">‹</button>
+        <span style={lb.mobileToolbarCounter}>{index + 1} / {files.length}</span>
+        <button style={lb.mobileToolbarBtn} onClick={onNext} aria-label="Next media">›</button>
       </div>
 
      {!isVideo && zoom > 1 && (
@@ -1162,9 +1305,30 @@ const lb = {
     cursor: "pointer", fontFamily: "inherit",
   },
   topRight: {
-    position: "absolute", top: 12, right: 12,
+    position: "absolute",
+    top: "calc(12px + env(safe-area-inset-top))",
+    right: "calc(12px + env(safe-area-inset-right))",
     display: "flex", alignItems: "center", gap: 6,
     zIndex: 10,
+  },
+  topLeft: {
+    position: "absolute",
+    top: "calc(12px + env(safe-area-inset-top))",
+    left: "calc(12px + env(safe-area-inset-left))",
+    display: "flex",
+    alignItems: "center",
+    gap: 10,
+    maxWidth: "calc(100vw - 180px)",
+    zIndex: 10,
+    transition: "opacity 0.15s",
+  },
+  filename: {
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+    color: "#fff",
+    fontSize: "0.82rem",
+    fontWeight: 600,
   },
   iconBtn: {
     width: 36, height: 36, borderRadius: "50%",
@@ -1188,6 +1352,39 @@ const lb = {
     position: "absolute", bottom: 16, left: "50%", transform: "translateX(-50%)",
     fontSize: "0.78rem", color: "rgba(255,255,255,0.5)", fontWeight: 500,
     background: "rgba(0,0,0,0.4)", padding: "4px 12px", borderRadius: 999,
+  },
+  mobileToolbar: {
+    position: "absolute",
+    bottom: "calc(12px + env(safe-area-inset-bottom))",
+    left: "50%",
+    transform: "translateX(-50%)",
+    display: "none",
+    alignItems: "center",
+    gap: 12,
+    padding: "6px",
+    background: "rgba(17,18,22,.78)",
+    border: "1px solid rgba(255,255,255,.16)",
+    borderRadius: 999,
+    zIndex: 12,
+    transition: "opacity 0.15s",
+  },
+  mobileToolbarBtn: {
+    width: 44,
+    height: 44,
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    background: "transparent",
+    border: "none",
+    color: "#fff",
+    cursor: "pointer",
+    fontSize: "1.35rem",
+  },
+  mobileToolbarCounter: {
+    minWidth: 52,
+    textAlign: "center",
+    color: "#fff",
+    fontSize: "0.78rem",
   },
   progressTrack: {
     position: "absolute", top: 0, left: 0, right: 0, height: 2,
@@ -1796,6 +1993,37 @@ function StarredGridView({
 }) {
   const [ctxMenu, setCtxMenu] = useState(null);
   const [creatingFolder, setCreatingFolder] = useState(null); // folder currently being turned into an album
+  const [selected, setSelected] = useState(new Set());
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [sort, setSort] = useState("original");
+  const [layout, setLayout] = useState(() => {
+    try {
+      return localStorage.getItem("mv-starred-layout") === "masonry" ? "masonry" : "grid";
+    } catch {
+      return "grid";
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("mv-starred-layout", layout);
+    } catch {
+      // Keep the current-session layout when storage is unavailable.
+    }
+  }, [layout]);
+
+  useEffect(() => {
+    setSelected(new Set());
+    setSelectionMode(false);
+  }, [photos]);
+
+  const sortedPhotos = useMemo(() => {
+    const next = [...photos];
+    if (sort === "name") {
+      next.sort((a, b) => mediaPathFromUrl(a).localeCompare(mediaPathFromUrl(b)));
+    }
+    return next;
+  }, [photos, sort]);
 
   function relPathOf(url) {
     return mediaPathFromUrl(url);
@@ -1807,6 +2035,27 @@ function StarredGridView({
       await onCreateFromSuggestion(sugg);
     } finally {
       setCreatingFolder(null);
+    }
+
+    function toggleSelected(url) {
+      setSelected((previous) => {
+        const next = new Set(previous);
+        if (next.has(url)) next.delete(url);
+        else next.add(url);
+        return next;
+      });
+    }
+
+    async function removeSelected() {
+      for (const url of selected) await onToggleStar(relPathOf(url));
+      setSelected(new Set());
+      setSelectionMode(false);
+    }
+
+    function addSelectedToAlbum() {
+      onAddToAlbum([...selected].map(relPathOf));
+      setSelected(new Set());
+      setSelectionMode(false);
     }
   }
 
@@ -1835,9 +2084,60 @@ function StarredGridView({
       )}
 
       <div style={sv.header}>
-        <h2 style={sv.title}>★ Starred</h2>
-        <span style={sv.count}>{photos.length} photo{photos.length !== 1 ? "s" : ""}</span>
+        <div>
+          <h2 style={sv.title}>Starred</h2>
+          <span style={sv.count}>{photos.length} photo{photos.length !== 1 ? "s" : ""}</span>
+        </div>
+        <div style={sv.controls}>
+          <select
+            aria-label="Sort starred media"
+            value={sort}
+            onChange={(event) => setSort(event.target.value)}
+            style={sv.select}
+          >
+            <option value="original">Original order</option>
+            <option value="name">Filename</option>
+          </select>
+          <div style={sv.layoutSwitcher}>
+            <button
+              type="button"
+              aria-pressed={layout === "grid"}
+              onClick={() => setLayout("grid")}
+              style={{ ...sv.layoutBtn, ...(layout === "grid" ? sv.layoutBtnActive : {}) }}
+            >
+              Grid
+            </button>
+            <button
+              type="button"
+              aria-pressed={layout === "masonry"}
+              onClick={() => setLayout("masonry")}
+              style={{ ...sv.layoutBtn, ...(layout === "masonry" ? sv.layoutBtnActive : {}) }}
+            >
+              Masonry
+            </button>
+          </div>
+          <button
+            type="button"
+            className="glass-btn-accent"
+            aria-pressed={selectionMode}
+            onClick={() => {
+              setSelectionMode((active) => !active);
+              setSelected(new Set());
+            }}
+          >
+            {selectionMode ? "Done" : "Select"}
+          </button>
+        </div>
       </div>
+
+      {selected.size > 0 && (
+        <div style={sv.bulkBar}>
+          <span>{selected.size} selected</span>
+          <button type="button" className="glass-btn-accent" onClick={addSelectedToAlbum}>Add to album</button>
+          <button type="button" className="glass-btn-accent" onClick={removeSelected}>Remove from Starred</button>
+          <button type="button" style={sv.clearBtn} onClick={() => setSelected(new Set())}>Clear</button>
+        </div>
+      )}
 
       {loading && (
         <div style={gs.loadingState}>
@@ -1855,20 +2155,24 @@ function StarredGridView({
         </div>
       )}
 
-      <main style={gs.grid}>
-        {photos.map((url, i) => {
+      <main style={layout === "masonry" ? gs.masonryGrid : gs.grid}>
+        {sortedPhotos.map((url) => {
           const relPath  = relPathOf(url);
           const filename = relPath.split("/").pop();
           const isVideo  = /\.(mp4|webm|mkv)$/i.test(url);
           return (
-            <div key={url} style={{ position: "relative" }}>
+            <div key={url} style={{ position: "relative", breakInside: "avoid" }}>
               <MediaCard
                 src={url} filename={filename} isVideo={isVideo}
-                selected={false}
+                selected={selected.has(url)}
                 starred={starredSet.has(relPath)}
                 onToggleStar={() => onToggleStar(relPath)}
-                onLightbox={() => onOpenLightbox(i)}
+                onLightbox={() => {
+                  if (selectionMode) toggleSelected(url);
+                  else onOpenLightbox(photos.indexOf(url));
+                }}
                 onContextMenu={(x, y) => setCtxMenu({ x, y, relPath })}
+                layout={layout}
               />
             </div>
           );
@@ -1945,7 +2249,10 @@ function AlbumsGridView({ albums, loading, onOpen, onCreated, onDeleted }) {
   return (
     <div>
       <div style={sv.header}>
-        <h2 style={sv.title}>Albums</h2>
+        <div>
+          <h2 style={sv.title}>Albums</h2>
+          <span style={sv.count}>Cross-folder collections that keep your original media in place.</span>
+        </div>
         <button className="glass-btn-accent" onClick={() => setShowCreate(true)}>+ New Album</button>
       </div>
 
@@ -1965,7 +2272,7 @@ function AlbumsGridView({ albums, loading, onOpen, onCreated, onDeleted }) {
         </div>
       )}
 
-      <main style={gs.grid}>
+      <main style={{ ...gs.grid, gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))" }}>
         {albums.map((a) => (
           <div key={a.id} style={av.tile} onClick={() => onOpen(a.id)}>
             <div style={av.cover}>
@@ -2282,6 +2589,55 @@ const sv = {
   },
   title: { fontSize: "1.1rem", fontWeight: 700, color: "var(--text-1)", margin: 0 },
   count: { fontSize: "0.82rem", color: "var(--text-3)" },
+  controls: {
+    display: "flex",
+    alignItems: "center",
+    gap: 8,
+    flexWrap: "wrap",
+  },
+  select: {
+    minHeight: 44,
+    padding: "0 12px",
+    background: "var(--color-elevated)",
+    border: "1px solid var(--color-border)",
+    borderRadius: "var(--radius-md)",
+    color: "var(--color-text)",
+  },
+  layoutSwitcher: {
+    display: "inline-flex",
+    padding: 3,
+    background: "var(--color-elevated)",
+    border: "1px solid var(--color-border)",
+    borderRadius: "var(--radius-md)",
+  },
+  layoutBtn: {
+    minHeight: 38,
+    padding: "0 10px",
+    background: "transparent",
+    border: "none",
+    borderRadius: "var(--radius-sm)",
+    color: "var(--color-text-secondary)",
+    cursor: "pointer",
+  },
+  layoutBtnActive: {
+    background: "var(--color-surface)",
+    color: "var(--color-text)",
+  },
+  bulkBar: {
+    display: "flex",
+    alignItems: "center",
+    gap: 8,
+    padding: "10px 0",
+    flexWrap: "wrap",
+  },
+  clearBtn: {
+    minHeight: 44,
+    padding: "0 12px",
+    background: "transparent",
+    border: "none",
+    color: "var(--color-text-secondary)",
+    cursor: "pointer",
+  },
   suggestionCard: {
     display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap",
     background: "var(--accent-bg)", border: "1px solid var(--accent-border)",
@@ -2299,17 +2655,18 @@ const av = {
   tile: {
     position: "relative",
     display: "flex", flexDirection: "column",
-    background: "var(--glass-bg)", border: "1px solid var(--glass-border)",
-    cursor: "pointer", overflow: "hidden",
+    background: "var(--color-surface)", border: "1px solid var(--color-border)",
+    borderRadius: "var(--radius-lg)", cursor: "pointer", overflow: "hidden",
+    boxShadow: "var(--shadow-sm)",
   },
   cover: {
-    aspectRatio: "1", width: "100%",
-    background: "rgba(128,128,128,0.08)",
+    aspectRatio: "4 / 3", width: "100%",
+    background: "var(--color-elevated)",
     display: "flex", alignItems: "center", justifyContent: "center",
   },
-  meta: { padding: "8px 10px", display: "flex", flexDirection: "column", gap: 2 },
+  meta: { padding: "14px", display: "flex", flexDirection: "column", gap: 4 },
   name: {
-    fontSize: "0.86rem", fontWeight: 600, color: "var(--text-1)",
+    fontSize: "0.96rem", fontWeight: 650, color: "var(--color-text)",
     overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis",
   },
   count: { fontSize: "0.72rem", color: "var(--text-3)" },
@@ -2560,6 +2917,289 @@ function RandomPhotosWidget({
   );
 }
 
+function HomeDashboard({
+  user,
+  files,
+  loading,
+  mediaError,
+  onRetry,
+  albums,
+  albumsLoading,
+  albumsError,
+  randomPhotos,
+  randomCount,
+  randomAvailable,
+  randomLoading,
+  randomError,
+  randomFolders,
+  onRandomCountChange,
+  onRandomRefresh,
+  onRandomPhoto,
+  folderTree,
+  showFolderPicker,
+  setShowFolderPicker,
+  onFoldersChange,
+  continueWatching,
+  continueWatchingLoading,
+  onContinueOpen,
+  onContinueRemove,
+  onOpenMedia,
+  onOpenAlbum,
+  onOpenStarred,
+  onNavigateShared,
+  onBrowse,
+}) {
+  const mediaFiles = files.filter((file) => /\.(jpg|jpeg|png|gif|webp|mp4|webm|mkv)$/i.test(file));
+  const featured = mediaFiles.slice(0, 4);
+  const recent = mediaFiles.slice(0, 8);
+
+  return (
+    <div className="mv-home-dashboard">
+      <style>{`
+        .mv-home-dashboard { display: flex; flex-direction: column; gap: 28px; padding: 18px 0 8px; }
+        .mv-home-heading { display: flex; align-items: end; justify-content: space-between; gap: 18px; }
+        .mv-home-heading h2 { margin: 2px 0 0; font-family: var(--font-editorial); font-style: italic; font-weight: 400; font-size: clamp(2rem, 5vw, 3.25rem); line-height: 1; }
+        .mv-home-heading p { margin: 8px 0 0; color: var(--color-text-secondary); }
+        .mv-home-section { display: flex; flex-direction: column; gap: 12px; }
+        .mv-home-section-header { display: flex; align-items: end; justify-content: space-between; gap: 12px; }
+        .mv-home-section-header h3 { margin: 0; font-size: 1.05rem; }
+        .mv-home-section-header p { margin: 3px 0 0; color: var(--color-text-secondary); font-size: .82rem; }
+        .mv-home-featured-grid { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 10px; min-height: 330px; }
+        .mv-home-featured-main { grid-row: span 2; }
+        .mv-home-featured-side { min-height: 160px; }
+        .mv-home-recent-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+        .mv-home-album-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+        .mv-home-quick-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+        @media (max-width: 1024px) {
+          .mv-home-featured-grid { grid-template-columns: 2fr 1fr; min-height: 280px; }
+          .mv-home-featured-side:last-child { display: none; }
+          .mv-home-recent-grid, .mv-home-album-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        }
+        @media (max-width: 767px) {
+          .mv-home-dashboard { gap: 22px; padding-top: 10px; }
+          .mv-home-heading { align-items: flex-start; flex-direction: column; }
+          .mv-home-featured-grid { grid-template-columns: 1fr 1fr; min-height: 0; }
+          .mv-home-featured-main { grid-column: 1 / -1; grid-row: auto; min-height: 260px; }
+          .mv-home-featured-side { min-height: 130px; }
+          .mv-home-featured-side:last-child { display: block; }
+          .mv-home-recent-grid, .mv-home-album-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+          .mv-home-quick-grid { grid-template-columns: 1fr; }
+        }
+      `}</style>
+
+      <div className="mv-home-heading">
+        <div>
+          <span style={{ color: "var(--color-text-secondary)", fontSize: "0.78rem", fontWeight: 650, letterSpacing: "0.08em", textTransform: "uppercase" }}>
+            Personal library
+          </span>
+          <h2>Welcome back, {user || "friend"}.</h2>
+          <p>Your memories, recently added media and favorite collections in one place.</p>
+        </div>
+        <button type="button" className="glass-btn-accent" onClick={onBrowse}>
+          Browse full library
+        </button>
+      </div>
+
+      {mediaError && (
+        <div className="error-pill">
+          <span>{mediaError}</span>
+          <button type="button" className="glass-btn-accent" onClick={onRetry}>Retry</button>
+        </div>
+      )}
+
+      <section className="mv-home-section" aria-labelledby="featured-memories-heading">
+        <div className="mv-home-section-header">
+          <div>
+            <h3 id="featured-memories-heading">Featured Memories</h3>
+            <p>A quiet selection from your latest additions.</p>
+          </div>
+        </div>
+        {loading && (
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "center", padding: 48 }}>
+            <div className="loading-spinner" />
+          </div>
+        )}
+        {!loading && featured.length === 0 && (
+          <div className="glass-card" style={{ padding: 28, textAlign: "center", color: "var(--color-text-secondary)" }}>
+            Add photos or videos to create your first featured memory.
+          </div>
+        )}
+        {!loading && featured.length > 0 && (
+          <div className="mv-home-featured-grid">
+            {featured.map((file, index) => (
+              <HomeMediaTile
+                key={file}
+                file={file}
+                onOpen={() => onOpenMedia(file)}
+                className={index === 0 ? "mv-home-featured-main" : "mv-home-featured-side"}
+              />
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="mv-home-section" aria-labelledby="random-picks-heading">
+        <div className="mv-home-section-header">
+          <div>
+            <h3 id="random-picks-heading">Random Picks</h3>
+            <p>Shuffle a selection from all or chosen folders.</p>
+          </div>
+        </div>
+        {randomError && <div className="error-pill">{randomError}</div>}
+        <RandomPhotosWidget
+          photos={randomPhotos}
+          count={randomCount}
+          available={randomAvailable}
+          onCountChange={onRandomCountChange}
+          onRefresh={onRandomRefresh}
+          loading={randomLoading}
+          onPhotoClick={onRandomPhoto}
+          folderTree={folderTree}
+          selectedFolders={randomFolders}
+          onFoldersChange={onFoldersChange}
+          showFolderPicker={showFolderPicker}
+          setShowFolderPicker={setShowFolderPicker}
+        />
+      </section>
+
+      <section className="mv-home-section" aria-labelledby="recent-media-heading">
+        <div className="mv-home-section-header">
+          <div>
+            <h3 id="recent-media-heading">Recently Added</h3>
+            <p>The latest media in your library.</p>
+          </div>
+          <button type="button" className="glass-btn-accent" onClick={onBrowse}>View all</button>
+        </div>
+        {!loading && recent.length === 0 && (
+          <div className="glass-card" style={{ padding: 24, color: "var(--color-text-secondary)" }}>
+            No recent media yet.
+          </div>
+        )}
+        {!loading && recent.length > 0 && (
+          <div className="mv-home-recent-grid">
+            {recent.map((file) => (
+              <HomeMediaTile key={file} file={file} onOpen={() => onOpenMedia(file)} />
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="mv-home-section" aria-labelledby="album-previews-heading">
+        <div className="mv-home-section-header">
+          <div>
+            <h3 id="album-previews-heading">Album Previews</h3>
+            <p>Cross-folder collections without duplicating media.</p>
+          </div>
+        </div>
+        {albumsError && <div className="error-pill">{albumsError}</div>}
+        {albumsLoading && <div className="loading-spinner" />}
+        {!albumsLoading && albums.length === 0 && (
+          <div className="glass-card" style={{ padding: 24, color: "var(--color-text-secondary)" }}>
+            No albums yet.
+          </div>
+        )}
+        {!albumsLoading && albums.length > 0 && (
+          <div className="mv-home-album-grid">
+            {albums.slice(0, 4).map((album) => (
+              <button
+                key={album.id}
+                type="button"
+                onClick={() => onOpenAlbum(album.id)}
+                style={{
+                  padding: 0,
+                  overflow: "hidden",
+                  background: "var(--color-surface)",
+                  border: "1px solid var(--color-border)",
+                  borderRadius: "var(--radius-lg)",
+                  color: "var(--color-text)",
+                  cursor: "pointer",
+                  textAlign: "left",
+                }}
+              >
+                <div style={{ aspectRatio: "4 / 3", background: "var(--color-elevated)" }}>
+                  {album.cover ? (
+                    <img src={album.cover} alt="" loading="lazy" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                  ) : (
+                    <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--color-text-secondary)" }}>Album</div>
+                  )}
+                </div>
+                <div style={{ padding: 12 }}>
+                  <div style={{ fontWeight: 650 }}>{album.name}</div>
+                  <div style={{ color: "var(--color-text-secondary)", fontSize: "0.78rem" }}>{album.count} media</div>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="mv-home-section" aria-labelledby="quick-access-heading">
+        <div className="mv-home-section-header">
+          <div>
+            <h3 id="quick-access-heading">Quick Access</h3>
+            <p>Jump to your favorite and shared media.</p>
+          </div>
+        </div>
+        <div className="mv-home-quick-grid">
+          <button type="button" onClick={onOpenStarred} style={homeQuickStyle}>Starred media</button>
+          <button type="button" onClick={onNavigateShared} style={homeQuickStyle}>Shared folder</button>
+        </div>
+      </section>
+
+      {(continueWatchingLoading || continueWatching.length > 0) && (
+        <ContinueWatchingWidget
+          videos={continueWatching}
+          loading={continueWatchingLoading}
+          onOpen={onContinueOpen}
+          onRemove={onContinueRemove}
+        />
+      )}
+    </div>
+  );
+}
+
+function HomeMediaTile({ file, onOpen, className = "" }) {
+  const isVideo = /\.(mp4|webm|mkv)$/i.test(file);
+  return (
+    <button
+      type="button"
+      className={className}
+      onClick={onOpen}
+      aria-label={`Open ${file}`}
+      style={{
+        position: "relative",
+        minHeight: 150,
+        overflow: "hidden",
+        background: "#000",
+        border: "1px solid var(--color-border)",
+        borderRadius: "var(--radius-lg)",
+        cursor: "pointer",
+      }}
+    >
+      {isVideo ? (
+        <video src={mediaUrl(file)} muted preload="metadata" playsInline style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+      ) : (
+        <img src={mediaUrl(file)} alt={file} loading="lazy" decoding="async" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+      )}
+      <span style={{ position: "absolute", left: 10, bottom: 10, maxWidth: "calc(100% - 20px)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", padding: "4px 8px", background: "rgba(17,18,22,.72)", color: "#fff", borderRadius: "var(--radius-sm)", fontSize: "0.72rem" }}>
+        {file}
+      </span>
+    </button>
+  );
+}
+
+const homeQuickStyle = {
+  minHeight: 64,
+  padding: "0 18px",
+  background: "var(--color-elevated)",
+  border: "1px solid var(--color-border)",
+  borderRadius: "var(--radius-lg)",
+  color: "var(--color-text)",
+  cursor: "pointer",
+  textAlign: "left",
+  fontWeight: 650,
+};
+
 const rw = {
   wrap: {
     borderRadius: 18,
@@ -2682,12 +3322,20 @@ export default function GalleryDashboard() {
   const [starredLoading, setStarredLoading] = useState(false);
   const [albums, setAlbums]           = useState([]);
   const [albumsLoading, setAlbumsLoading] = useState(false);
+  const [albumsError, setAlbumsError] = useState("");
   const [albumDetail, setAlbumDetail] = useState(null); // { id, name, photos }
   const [albumDetailLoading, setAlbumDetailLoading] = useState(false);
   const [albumPickerTarget, setAlbumPickerTarget] = useState(null); // rel path(s) being added to an album
   const [suggestions, setSuggestions] = useState([]);
   const [dismissedSuggestions, setDismissedSuggestions] = useState(new Set()); // folder names, session-only
   const [uploadNotice, setUploadNotice] = useState(null); // duplicate-upload banner text
+  const [uploadState, setUploadState] = useState({
+    active: false,
+    total: 0,
+    completed: 0,
+    failed: 0,
+    errors: [],
+  });
   const [continueWatching, setContinueWatching] = useState([]); // [{path, position, duration, updated_at}]
   const [continueWatchingLoading, setContinueWatchingLoading] = useState(false);
   const [continueLightbox, setContinueLightbox] = useState(null); // index into continueWatching
@@ -2698,8 +3346,16 @@ export default function GalleryDashboard() {
   const [loadedMediaPath, setLoadedMediaPath] = useState(null);
   const [folderTree, setFolderTree]   = useState([]);
   const [loading, setLoading]         = useState(true);
+  const [mediaError, setMediaError]   = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [page, setPage]               = useState(0);
+  const [galleryLayout, setGalleryLayout] = useState(() => {
+    try {
+      return localStorage.getItem("mv-gallery-layout") === "masonry" ? "masonry" : "grid";
+    } catch {
+      return "grid";
+    }
+  });
   const [selected, setSelected]       = useState(new Set());   // filenames
   const [selectedFolders, setSelectedFolders] = useState(new Set());
   const [selectionMode, setSelectionMode] = useState(false);
@@ -2723,6 +3379,7 @@ export default function GalleryDashboard() {
   const [randomAvailable, setRandomAvailable] = useState(null); // total photos available for current folder selection
   const [randomCount, setRandomCount]         = useState(20);
   const [randomLoading, setRandomLoading]     = useState(false);
+  const [randomError, setRandomError]         = useState("");
   const [randomLightbox, setRandomLightbox]   = useState(null); // index into randomPhotos
   const [folderShowcasePhotos, setFolderShowcasePhotos] = useState([]);
   const [folderShowcaseAvailable, setFolderShowcaseAvailable] = useState(null);
@@ -2740,6 +3397,7 @@ export default function GalleryDashboard() {
   const fileInputRef = useRef(null);
 
 const { user, isAdmin } = useAuth();
+  const { preferences } = useSettings();
 
   useEffect(() => {
     setRandomPreferencesUser(null);
@@ -2893,9 +3551,13 @@ const { user, isAdmin } = useAuth();
   /* ── Albums ─────────────────────────────────────────────── */
   const loadAlbums = useCallback(async () => {
     setAlbumsLoading(true);
+    setAlbumsError("");
     try {
       const res = await fetch("/api/albums");
-      if (res.ok) setAlbums((await res.json()).albums || []);
+      if (!res.ok) throw new Error("Couldn't load albums.");
+      setAlbums((await res.json()).albums || []);
+    } catch (error) {
+      setAlbumsError(error.message || "Couldn't load albums.");
     } finally {
       setAlbumsLoading(false);
     }
@@ -2961,9 +3623,32 @@ const { user, isAdmin } = useAuth();
     setPanOffset({ x: 0, y: 0 });
   }, [lightboxIndex]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem("mv-gallery-layout", galleryLayout);
+    } catch {
+      // The layout still changes for the current session when storage is unavailable.
+    }
+  }, [galleryLayout]);
+
+  useEffect(() => {
+    if (currentPath === "" && view === "folder" && !isAdmin) loadAlbums();
+  }, [currentPath, view, isAdmin, loadAlbums]);
+
+  useEffect(() => {
+    if (!uploadState.active) return;
+    const preventDismissal = (event) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", preventDismissal);
+    return () => window.removeEventListener("beforeunload", preventDismissal);
+  }, [uploadState.active]);
+
   /* ── Load media on path change ─────────────────────────── */
   const loadMedia = useCallback(async (path = currentPath) => {
     setLoading(true);
+    setMediaError("");
     setFiles([]); setFolders([]);
     setLoadedMediaPath(null);
     setSelected(new Set()); setSelectedFolders(new Set());
@@ -2972,10 +3657,13 @@ const { user, isAdmin } = useAuth();
     try {
       const res = await fetch(`/api/media?path=${encodeURIComponent(path)}`);
       if (res.status === 401) { window.location.href = "/"; return; }
+      if (!res.ok) throw new Error("Couldn't load your media.");
       const data = await res.json();
       setFiles(data.files   || []);
       setFolders(data.folders || []);
       setLoadedMediaPath(path);
+    } catch (error) {
+      setMediaError(error.message || "Couldn't load your media.");
     } finally {
       setLoading(false);
     }
@@ -2984,6 +3672,7 @@ const { user, isAdmin } = useAuth();
   const loadRandomPhotos = useCallback(async (count, folders) => {
     if (isAdmin) return;
     setRandomLoading(true);
+    setRandomError("");
     try {
       const params = new URLSearchParams();
       params.set("count", count);
@@ -2995,8 +3684,12 @@ const { user, isAdmin } = useAuth();
         const d = await res.json();
         setRandomPhotos(d.photos || []);
         setRandomAvailable(typeof d.available === "number" ? d.available : (d.photos || []).length);
+      } else {
+        throw new Error("Couldn't load Random Picks.");
       }
-    } catch (e) { console.error(e); }
+    } catch (error) {
+      setRandomError(error.message || "Couldn't load Random Picks.");
+    }
     finally { setRandomLoading(false); }
   }, [isAdmin]);
 
@@ -3035,7 +3728,7 @@ const { user, isAdmin } = useAuth();
   useEffect(() => {
     const hasPhotos = files.some((file) => /\.(jpg|jpeg|png|gif|webp)$/i.test(file));
     if (
-      currentPath && !isAdmin && loadedMediaPath === currentPath &&
+      currentPath && preferences.enableFolderShowcase && !isAdmin && loadedMediaPath === currentPath &&
       !loading && hasPhotos
     ) {
       loadFolderShowcase(currentPath, randomCount);
@@ -3044,7 +3737,7 @@ const { user, isAdmin } = useAuth();
       setFolderShowcaseAvailable(null);
       setFolderShowcaseLightbox(null);
     }
-  }, [currentPath, files, isAdmin, loadedMediaPath, loading, randomCount, loadFolderShowcase]);
+  }, [currentPath, files, isAdmin, loadedMediaPath, loading, randomCount, loadFolderShowcase, preferences.enableFolderShowcase]);
 
   function navigate(path) { setView("folder"); setCurrentPath(path); }
 
@@ -3164,7 +3857,9 @@ const { user, isAdmin } = useAuth();
 
   async function deleteSelected() {
     const fileNames   = [...selected];
-    const folderNames = [...selectedFolders];
+    const folderNames = [...selectedFolders].filter(
+      (name) => !(currentPath === "" && name === "shared"),
+    );
     const total = fileNames.length + folderNames.length;
     if (!total) return;
     if (!confirm(
@@ -3213,7 +3908,19 @@ const { user, isAdmin } = useAuth();
   async function handleUpload(e) {
     const uploadFiles = Array.from(e.target.files || []);
     if (!uploadFiles.length) return;
+    e.target.value = "";
     const dupNotes = [];
+    const errors = [];
+    let processed = 0;
+    let failed = 0;
+    setUploadState({
+      active: true,
+      total: uploadFiles.length,
+      completed: 0,
+      failed: 0,
+      errors: [],
+    });
+
     for (const file of uploadFiles) {
       const fd = new FormData();
       fd.append("path", currentPath);
@@ -3225,9 +3932,33 @@ const { user, isAdmin } = useAuth();
           if (d.duplicate_of?.length) {
             dupNotes.push(`"${file.name}" looks like a duplicate of ${d.duplicate_of.length} existing photo${d.duplicate_of.length !== 1 ? "s" : ""}`);
           }
+        } else {
+          failed += 1;
+          const d = await res.json().catch(() => ({}));
+          errors.push(`${file.name}: ${d.error || d.detail || "Upload failed"}`);
         }
-      } catch (err) { console.error(err); }
+      } catch (err) {
+        failed += 1;
+        errors.push(`${file.name}: Network error`);
+        console.error(err);
+      } finally {
+        processed += 1;
+        setUploadState({
+          active: true,
+          total: uploadFiles.length,
+          completed: processed,
+          failed,
+          errors: [...errors],
+        });
+      }
     }
+    setUploadState({
+      active: false,
+      total: uploadFiles.length,
+      completed: processed,
+      failed,
+      errors,
+    });
     if (dupNotes.length) {
       setUploadNotice(dupNotes.join(" · "));
       setTimeout(() => setUploadNotice(null), 8000);
@@ -3366,18 +4097,20 @@ const { user, isAdmin } = useAuth();
           action: () => setMoveTarget({ items: [{ srcDir: currentPath, srcName: folderName }] }),
         },
         "divider",
-        {
-          label: "Delete Folder",
-          icon:  <TrashIcon />,
-          danger: true,
-          action: async () => {
-            if (!confirm(`Delete folder "${folderName}" and all its contents? This cannot be undone.`)) return;
-            const ok = await deleteFolderByName(folderName);
-            loadMedia(currentPath);
-            fetch("/api/tree").then((r) => r.json()).then((d) => setFolderTree(d.tree || []));
-            if (!ok) alert(`Couldn't delete "${folderName}" — you may not have permission.`);
+        ...(currentPath === "" && folderName === "shared" ? [] : [
+          {
+            label: "Delete Folder",
+            icon:  <TrashIcon />,
+            danger: true,
+            action: async () => {
+              if (!confirm(`Delete folder "${folderName}" and all its contents? This cannot be undone.`)) return;
+              const ok = await deleteFolderByName(folderName);
+              loadMedia(currentPath);
+              fetch("/api/tree").then((r) => r.json()).then((d) => setFolderTree(d.tree || []));
+              if (!ok) alert(`Couldn't delete "${folderName}" — you may not have permission.`);
+            },
           },
-        },
+        ]),
         ...(totalSelected > 1 ? [
           {
             label: `Delete ${totalSelected} selected`,
@@ -3580,6 +4313,7 @@ function handleTouchEnd() {
           activeView={view}
           onNavigateStarred={openStarredView}
           onNavigateAlbums={openAlbumsView}
+          onNavigateSettings={() => { window.location.href = "/settings"; }}
         />
       </div>
 
@@ -3599,6 +4333,7 @@ function handleTouchEnd() {
           activeView={view}
           onNavigateStarred={openStarredView}
           onNavigateAlbums={openAlbumsView}
+          onNavigateSettings={() => { window.location.href = "/settings"; }}
         />
         </div>
       )}
@@ -3620,6 +4355,8 @@ function handleTouchEnd() {
         <TopBar
           breadcrumb={breadcrumb}
           onMenuClick={() => setSidebarOpen(true)}
+          onUpload={() => fileInputRef.current?.click()}
+          user={user}
           isAdmin={isAdmin}
           onManageUsers={() => setShowUserManager(true)}
         />
@@ -3641,6 +4378,29 @@ function handleTouchEnd() {
             </svg>
             <span>{uploadNotice}</span>
             <button style={gs.uploadNoticeClose} onClick={() => setUploadNotice(null)}>✕</button>
+          </div>
+        )}
+
+        {uploadState.active && (
+          <div style={gs.uploadProgress}>
+            <div style={gs.uploadProgressText}>
+              <span>Uploading {uploadState.completed} of {uploadState.total}</span>
+              <span>{uploadState.failed > 0 ? `${uploadState.failed} failed` : ""}</span>
+            </div>
+            <div style={gs.uploadProgressTrack}>
+              <div
+                style={{
+                  ...gs.uploadProgressFill,
+                  width: `${uploadState.total ? (uploadState.completed / uploadState.total) * 100 : 0}%`,
+                }}
+              />
+            </div>
+          </div>
+        )}
+
+        {!uploadState.active && uploadState.errors.length > 0 && (
+          <div className="error-pill">
+            {uploadState.errors.join(" · ")}
           </div>
         )}
 
@@ -3708,28 +4468,50 @@ function handleTouchEnd() {
           </div>
         )}
 
-        {/* ── Random Photos Widget — home screen only, non-admin ──
-             Hidden entirely when there are no photos to show (empty library
-             or empty selected folder). Only shown once we actually know
-             photos are present, to avoid a flash of an empty widget. */}
-        {currentPath === "" && !isAdmin && randomAvailable !== null && randomAvailable > 0 && (
-          <RandomPhotosWidget
-            photos={randomPhotos}
-            count={randomCount}
-            available={randomAvailable}
-            onCountChange={setRandomCount}
-            onRefresh={() => loadRandomPhotos(randomCount, randomFolders)}
-            loading={randomLoading}
-            onPhotoClick={(i) => setRandomLightbox(i)}
+        {currentPath === "" && !isAdmin && (
+          <HomeDashboard
+            user={user}
+            files={files}
+            loading={loading}
+            mediaError={mediaError}
+            onRetry={() => loadMedia(currentPath)}
+            albums={albums}
+            albumsLoading={albumsLoading}
+            albumsError={albumsError}
+            randomPhotos={randomPhotos}
+            randomCount={randomCount}
+            randomAvailable={randomAvailable}
+            randomLoading={randomLoading}
+            randomError={randomError}
+            randomFolders={randomFolders}
+            onRandomCountChange={setRandomCount}
+            onRandomRefresh={() => loadRandomPhotos(randomCount, randomFolders)}
+            onRandomPhoto={(i) => setRandomLightbox(i)}
             folderTree={folderTree}
-            selectedFolders={randomFolders}
-            onFoldersChange={setRandomFolders}
             showFolderPicker={showFolderPicker}
             setShowFolderPicker={setShowFolderPicker}
+            onFoldersChange={setRandomFolders}
+            continueWatching={continueWatching}
+            continueWatchingLoading={continueWatchingLoading}
+            onContinueOpen={(i) => setContinueLightbox(i)}
+            onContinueRemove={async (relPath) => {
+              await clearWatchProgress(relPath);
+              loadContinueWatching();
+            }}
+            onOpenMedia={(filename) => {
+              const index = lightboxUrls.indexOf(mediaUrl(filename));
+              if (index >= 0) setLightboxIndex(index);
+            }}
+            onOpenAlbum={openAlbum}
+            onOpenStarred={openStarredView}
+            onNavigateShared={() => navigate("shared")}
+            onBrowse={() => {
+              document.getElementById("full-library")?.scrollIntoView({ behavior: "smooth" });
+            }}
           />
         )}
 
-        {currentPath !== "" && !isAdmin && loadedMediaPath === currentPath &&
+        {currentPath !== "" && preferences.enableFolderShowcase && !isAdmin && loadedMediaPath === currentPath &&
           !loading && folderShowcaseAvailable > 0 && (
           <RandomPhotosWidget
             photos={folderShowcasePhotos}
@@ -3743,19 +4525,6 @@ function handleTouchEnd() {
           />
         )}
 
-        {/* ── Continue Watching Widget — home screen only, non-admin ── */}
-        {currentPath === "" && !isAdmin && (
-          <ContinueWatchingWidget
-            videos={continueWatching}
-            loading={continueWatchingLoading}
-            onOpen={(i) => setContinueLightbox(i)}
-            onRemove={async (relPath) => {
-              await clearWatchProgress(relPath);
-              loadContinueWatching();
-            }}
-          />
-        )}
-
         {/* ── Pagination (top) ─────────────────────────────── */}
         {totalPages > 1 && (
           <div style={gs.paginationBar}>
@@ -3766,21 +4535,52 @@ function handleTouchEnd() {
 
         {/* ── Media grid ───────────────────────────────── */}
         {!isSharedPath && (
-          <div style={gs.gridToolbar}>
-            <button
-              type="button"
-              style={{ ...gs.selectTool, ...(selectionMode ? gs.selectToolActive : {}) }}
-              aria-pressed={selectionMode}
-              onClick={() => setSelectionMode((active) => !active)}
-              title={selectionMode ? "Exit area selection" : "Select photos and videos by dragging"}
-            >
-              <svg viewBox="0 0 20 20" fill="none" width="15" height="15" aria-hidden="true">
-                <path d="M3 7V4a1 1 0 011-1h3M13 3h3a1 1 0 011 1v3M17 13v3a1 1 0 01-1 1h-3M7 17H4a1 1 0 01-1-1v-3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-              </svg>
-              {selectionMode ? "Done selecting" : "Select"}
-            </button>
+          <div style={gs.galleryToolbar} className="gallery-toolbar">
+            <div style={gs.galleryToolbarTitle}>
+              <span style={gs.pathLabel}>{breadcrumb}</span>
+              <span style={gs.mediaCount}>{files.length} media</span>
+            </div>
+
+            <div style={gs.galleryToolbarActions}>
+              <button type="button" style={gs.toolbarBtn} onClick={() => fileInputRef.current?.click()}>
+                Upload
+              </button>
+              <button type="button" style={gs.toolbarBtn} onClick={() => setShowCreateFolder(true)}>
+                New folder
+              </button>
+              <div style={gs.layoutSwitcher} aria-label="Gallery layout">
+                <button
+                  type="button"
+                  aria-pressed={galleryLayout === "grid"}
+                  onClick={() => setGalleryLayout("grid")}
+                  style={{ ...gs.layoutBtn, ...(galleryLayout === "grid" ? gs.layoutBtnActive : {}) }}
+                  title="Uniform grid"
+                >
+                  Grid
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={galleryLayout === "masonry"}
+                  onClick={() => setGalleryLayout("masonry")}
+                  style={{ ...gs.layoutBtn, ...(galleryLayout === "masonry" ? gs.layoutBtnActive : {}) }}
+                  title="Masonry layout"
+                >
+                  Masonry
+                </button>
+              </div>
+              <button
+                type="button"
+                style={{ ...gs.selectTool, ...(selectionMode ? gs.selectToolActive : {}) }}
+                aria-pressed={selectionMode}
+                onClick={() => setSelectionMode((active) => !active)}
+                title={selectionMode ? "Exit multi-select" : "Enter multi-select"}
+              >
+                {selectionMode ? "Done" : "Select"}
+              </button>
+            </div>
+
             {selectionMode && (
-              <span style={gs.selectHint}>Drag across photos or videos to select them. Hold Shift to add.</span>
+              <span style={gs.selectHint}>Drag across media or tap cards to select.</span>
             )}
           </div>
         )}
@@ -3804,11 +4604,16 @@ function handleTouchEnd() {
               loadMedia(currentPath);
               if (!ok) alert(`Couldn't delete "${item.filename}" — you may not have permission.`);
             }}
+            currentPath={currentPath}
           />
         ) : (
         <main
+          id="full-library"
           ref={gridRef}
-          style={{ ...gs.grid, ...(selectionMode ? gs.gridSelecting : {}) }}
+          style={{
+            ...(galleryLayout === "masonry" ? gs.masonryGrid : gs.grid),
+            ...(selectionMode ? gs.gridSelecting : {}),
+          }}
           onPointerDown={startMarquee}
           onPointerMove={moveMarquee}
           onPointerUp={finishMarquee}
@@ -3853,7 +4658,7 @@ function handleTouchEnd() {
 
           {/* Folders */}
           {!loading && folders.map((folder) => (
-            <div key={folder} style={{ position: "relative" }} className="folder-card-wrap">
+            <div key={folder} style={{ position: "relative", breakInside: "avoid" }} className="folder-card-wrap">
               <FolderCard
                 name={folder}
                 selected={selectedFolders.has(folder)}
@@ -3878,7 +4683,7 @@ function handleTouchEnd() {
             const relPath  = currentPath ? `${currentPath}/${file}` : file;
             const src     = mediaUrl(relPath);
             return (
-              <div key={file} data-media-file={file} style={{ position: "relative" }} className="media-card-wrap">
+              <div key={file} data-media-file={file} style={{ position: "relative", breakInside: "avoid" }} className="media-card-wrap">
                 <MediaCard
                   src={src} filename={file} isVideo={isVideo}
                   selected={selected.has(file)}
@@ -3890,6 +4695,7 @@ function handleTouchEnd() {
                     setLightboxIndex(globalIdx);   // ← correct full-list index
                   }}
                   onContextMenu={(x, y) => openFileContextMenu(x, y, file, globalIdx)}
+                  layout={galleryLayout}
                 />
                 <span className="rc-hint">right-click</span>
               </div>
@@ -3915,7 +4721,7 @@ function handleTouchEnd() {
             starredSet={starredSet}
             onToggleStar={toggleStar}
             onOpenLightbox={(i) => setStarredLightbox(i)}
-            onAddToAlbum={(relPath) => setAlbumPickerTarget([relPath])}
+            onAddToAlbum={(relPaths) => setAlbumPickerTarget(Array.isArray(relPaths) ? relPaths : [relPaths])}
             suggestions={suggestions.filter((s) => !dismissedSuggestions.has(s.folder))}
             onCreateFromSuggestion={createAlbumFromSuggestion}
             onDismissSuggestion={(folder) => setDismissedSuggestions((prev) => new Set(prev).add(folder))}
@@ -3985,6 +4791,7 @@ function handleTouchEnd() {
           activeView={view}
           onNavigateStarred={openStarredView}
           onNavigateAlbums={openAlbumsView}
+          onNavigateSettings={() => { window.location.href = "/settings"; }}
         />
       </div>
 
@@ -4350,6 +5157,10 @@ const gs = {
     fontSize: "0.82rem", color: "var(--text-3)",
     overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis", flex: 1,
   },
+  mediaCount: {
+    color: "var(--color-text-secondary)",
+    fontSize: "0.78rem",
+  },
   newFolderBtn: {
     background: "var(--accent-bg)", border: "1px solid var(--accent-border)",
     borderRadius: 10, padding: "7px 12px",
@@ -4371,6 +5182,62 @@ const gs = {
     gap: 10,
     padding: "10px 0",
   },
+  masonryGrid: {
+    display: "block",
+    columnWidth: 220,
+    columnGap: 12,
+    padding: "10px 0",
+  },
+  galleryToolbar: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+    padding: "10px 0",
+    flexWrap: "wrap",
+  },
+  galleryToolbarTitle: {
+    display: "flex",
+    flexDirection: "column",
+    minWidth: 0,
+  },
+  galleryToolbarActions: {
+    display: "flex",
+    alignItems: "center",
+    gap: 8,
+    flexWrap: "wrap",
+  },
+  toolbarBtn: {
+    minHeight: 44,
+    padding: "0 14px",
+    background: "var(--color-elevated)",
+    border: "1px solid var(--color-border)",
+    borderRadius: "var(--radius-md)",
+    color: "var(--color-text)",
+    cursor: "pointer",
+    fontWeight: 600,
+  },
+  layoutSwitcher: {
+    display: "inline-flex",
+    padding: 3,
+    background: "var(--color-elevated)",
+    border: "1px solid var(--color-border)",
+    borderRadius: "var(--radius-md)",
+  },
+  layoutBtn: {
+    minHeight: 38,
+    padding: "0 10px",
+    background: "transparent",
+    border: "none",
+    borderRadius: "var(--radius-sm)",
+    color: "var(--color-text-secondary)",
+    cursor: "pointer",
+  },
+  layoutBtnActive: {
+    background: "var(--color-surface)",
+    color: "var(--color-text)",
+    boxShadow: "var(--shadow-sm)",
+  },
   loadingState: {
     gridColumn: "1 / -1",
     display: "flex", alignItems: "center", justifyContent: "center",
@@ -4387,6 +5254,32 @@ const gs = {
     marginLeft: "auto", background: "transparent", border: "none",
     color: "var(--text-3)", cursor: "pointer", fontSize: "0.8rem",
     padding: "2px 4px", flexShrink: 0,
+  },
+  uploadProgress: {
+    padding: "12px 14px",
+    marginBottom: 10,
+    background: "var(--color-surface)",
+    border: "1px solid var(--color-border)",
+    borderRadius: "var(--radius-lg)",
+  },
+  uploadProgressText: {
+    display: "flex",
+    justifyContent: "space-between",
+    gap: 12,
+    marginBottom: 8,
+    color: "var(--color-text-secondary)",
+    fontSize: "0.78rem",
+  },
+  uploadProgressTrack: {
+    height: 6,
+    overflow: "hidden",
+    background: "var(--color-elevated)",
+    borderRadius: "var(--radius-pill)",
+  },
+  uploadProgressFill: {
+    height: "100%",
+    background: "var(--color-accent)",
+    transition: "width 180ms ease",
   },
   emptyState: {
     gridColumn: "1 / -1",
@@ -4444,6 +5337,10 @@ const gs = {
     transition: "transform 0.18s, box-shadow 0.18s",
     WebkitUserSelect: "none", userSelect: "none",
   },
+  mediaCardMasonry: {
+    aspectRatio: "auto",
+    marginBottom: 12,
+  },
   mediaCardSelected: {
     border: "2px solid var(--accent)",
     boxShadow: "0 0 0 2px var(--accent-glow)",
@@ -4451,10 +5348,44 @@ const gs = {
   mediaImg: {
     width: "100%", height: "100%", objectFit: "cover", display: "block",
   },
+  mediaImgMasonry: {
+    width: "100%",
+    height: "auto",
+    display: "block",
+  },
   videoThumb: {
     width: "100%", height: "100%",
     background: "rgba(0,0,0,0.4)",
     display: "flex", alignItems: "center", justifyContent: "center",
+  },
+  videoUniform: {
+    width: "100%",
+    height: "100%",
+    objectFit: "cover",
+    display: "block",
+  },
+  videoMasonry: {
+    width: "100%",
+    height: "auto",
+    display: "block",
+  },
+  videoPlayOverlay: {
+    position: "absolute",
+    inset: 0,
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    pointerEvents: "none",
+  },
+  videoDuration: {
+    position: "absolute",
+    right: 8,
+    bottom: 8,
+    padding: "2px 6px",
+    background: "rgba(17,18,22,.72)",
+    color: "#fff",
+    borderRadius: "var(--radius-sm)",
+    fontSize: "0.68rem",
   },
   selIndicator: {
     position: "absolute", top: 6, left: 6,
