@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import BaseLayout from "../components/BaseLayout";
+import DesktopAppShell from "../components/desktop/DesktopAppShell";
+import MobileAppShell from "../components/mobile/MobileAppShell";
 import { useTheme } from "../context/ThemeContext";
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -710,7 +712,7 @@ export default function AdminDashboard() {
         /* ── Responsive overrides ── */
         .adm-mobile-actions { display: none; }
         @media (max-width: 767px) {
-          .adm-wrap      { padding: 60px 12px 40px !important; }
+          .adm-wrap      { padding: 0 12px 40px !important; }
           .adm-header    { display: none !important; }
           .adm-mobile-actions { display: flex !important; }
           .adm-stat-row  { grid-template-columns: 1fr 1fr !important; gap: 10px !important; }
@@ -721,14 +723,45 @@ export default function AdminDashboard() {
           .adm-uploads-list { grid-template-columns: 1fr !important; }
         }
         @media (min-width: 768px) {
-          .adm-header { display: flex !important; }
+          .adm-header { display: none !important; }
         }
       `}</style>
 
-      {/* Mobile capsule topbar */}
-      <AdminTopBar />
-
-      <div style={s.wrap} className="adm-wrap">
+      <DesktopAppShell
+        activeView="admin"
+        currentPath=""
+        folderTree={[]}
+        user="admin"
+        isAdmin
+        title="Admin Dashboard"
+        onNavigateHome={() => { window.location.href = "/gallery"; }}
+        onNavigateLibrary={() => { window.location.href = "/gallery?view=library"; }}
+        onNavigateAlbums={() => { window.location.href = "/gallery?view=albums"; }}
+        onNavigateStarred={() => { window.location.href = "/gallery?view=starred"; }}
+        onNavigateShared={() => { window.location.href = "/gallery?open=shared"; }}
+        onNavigateSettings={() => { window.location.href = "/settings"; }}
+        onNavigate={() => { window.location.href = "/gallery"; }}
+        onManageUsers={() => setShowUserManager(true)}
+        onActivityLog={() => setShowActivityLog(true)}
+      >
+        <MobileAppShell
+          activeView="admin"
+          title="Admin"
+          onNavigateHome={() => { window.location.href = "/gallery"; }}
+          onNavigateLibrary={() => { window.location.href = "/gallery?view=library"; }}
+          onNavigateAlbums={() => { window.location.href = "/gallery?view=albums"; }}
+          onNavigateStarred={() => { window.location.href = "/gallery?view=starred"; }}
+          onNavigateSettings={() => { window.location.href = "/settings"; }}
+          searchQuery=""
+          onSearchChange={() => {}}
+          searchItems={[]}
+          onSearchSelect={() => {}}
+          folderTree={[]}
+          user="admin"
+          currentPath=""
+          onNavigateFolder={() => {}}
+        >
+          <div style={s.wrap} className="adm-wrap">
         {error && (
           <div className="error-pill">
             <span>{error}</span>
@@ -908,7 +941,9 @@ export default function AdminDashboard() {
             </div>
           )}
         </div>
-      </div>
+          </div>
+        </MobileAppShell>
+      </DesktopAppShell>
     </BaseLayout>
   );
 }
@@ -956,7 +991,7 @@ const s = {
   },
   mobileActions: {
     padding: "10px 12px", borderRadius: 16,
-    display: "flex", gap: 8,
+    display: "none", gap: 8,
   },
   mobileActionBtn: {
     flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: 4,

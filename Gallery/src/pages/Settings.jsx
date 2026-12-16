@@ -1,9 +1,10 @@
 import { useState } from "react";
 import BaseLayout from "../components/BaseLayout";
-import Sidebar from "../components/Sidebar";
-import TopBar from "../components/TopBar";
+import DesktopAppShell from "../components/desktop/DesktopAppShell";
+import MobileAppShell from "../components/mobile/MobileAppShell";
 import { useAuth } from "../context/AuthContext";
 import { useSettings } from "../context/SettingsContext";
+import { useTheme } from "../context/ThemeContext";
 
 function Switch({ checked, onChange, label }) {
   return (
@@ -133,38 +134,52 @@ function PasswordSettings() {
 export default function Settings() {
   const { user, isAdmin } = useAuth();
   const { preferences, loading, error, updatePreference } = useSettings();
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const { theme, setTheme } = useTheme();
 
   return (
     <BaseLayout>
       <style>{`
         @media (min-width: 768px) {
-          .settings-main { margin-left: 264px !important; }
+          .settings-main { margin-left: 0 !important; }
         }
         @media (max-width: 767px) {
-          .settings-main { margin-left: 0 !important; padding-top: 58px !important; padding-bottom: calc(112px + env(safe-area-inset-bottom)) !important; }
+          .settings-main { margin-left: 0 !important; padding-top: 0 !important; padding-bottom: 0 !important; }
         }
       `}</style>
 
-      <Sidebar
+      <DesktopAppShell
+        activeView="settings"
+        currentPath=""
+        folderTree={[]}
         user={user}
         isAdmin={isAdmin}
-        folderTree={[]}
-        currentPath=""
-        onNavigate={() => { window.location.href = "/gallery"; }}
-        isOpen={sidebarOpen}
-        onClose={() => setSidebarOpen(false)}
-        activeView="settings"
+        title="Settings"
+        onNavigateHome={() => { window.location.href = "/gallery"; }}
+        onNavigateLibrary={() => { window.location.href = "/gallery?view=library"; }}
+        onNavigateAlbums={() => { window.location.href = "/gallery?view=albums"; }}
+        onNavigateStarred={() => { window.location.href = "/gallery?view=starred"; }}
+        onNavigateShared={() => { window.location.href = "/gallery?open=shared"; }}
         onNavigateSettings={() => { window.location.href = "/settings"; }}
-      />
-
-      <main className="settings-main" style={styles.main}>
-        <TopBar
-          breadcrumb="Settings"
-          onMenuClick={() => setSidebarOpen(true)}
+        onNavigate={() => { window.location.href = "/gallery"; }}
+      >
+        <MobileAppShell
+          activeView="settings"
+          title="Settings"
+          onNavigateHome={() => { window.location.href = "/gallery"; }}
+          onNavigateLibrary={() => { window.location.href = "/gallery?view=library"; }}
+          onNavigateAlbums={() => { window.location.href = "/gallery?view=albums"; }}
+          onNavigateStarred={() => { window.location.href = "/gallery?view=starred"; }}
+          onNavigateSettings={() => { window.location.href = "/settings"; }}
+          searchQuery=""
+          onSearchChange={() => {}}
+          searchItems={[]}
+          onSearchSelect={() => {}}
+          folderTree={[]}
           user={user}
-          isAdmin={isAdmin}
-        />
+          currentPath=""
+          onNavigateFolder={() => {}}
+        >
+          <main className="settings-main" style={styles.main}>
 
         <div style={styles.page}>
           <header style={styles.header}>
@@ -176,6 +191,44 @@ export default function Settings() {
           {error && <div className="error-pill">{error}</div>}
 
           <PasswordSettings />
+
+          <section style={styles.section}>
+            <div style={styles.sectionHeading}>
+              <h2 style={styles.sectionTitle}>Account</h2>
+              <p style={styles.sectionDescription}>Your current MediaVault account.</p>
+            </div>
+            <div style={styles.accountRow}>
+              <div>
+                <strong style={styles.accountName}>{user || "User"}</strong>
+                <p style={styles.accountRole}>{isAdmin ? "Administrator" : "Private account"}</p>
+              </div>
+              <a href="/logout" style={styles.logoutLink}>Logout</a>
+            </div>
+          </section>
+
+          <section style={styles.section}>
+            <div style={styles.sectionHeading}>
+              <h2 style={styles.sectionTitle}>Appearance</h2>
+              <p style={styles.sectionDescription}>Choose a theme or follow your system preference.</p>
+            </div>
+            <div style={styles.themeChoices}>
+              {["light", "dark", "system"].map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  aria-pressed={theme === option}
+                  onClick={() => setTheme(option)}
+                  style={{
+                    ...styles.themeChoice,
+                    ...(theme === option ? styles.themeChoiceActive : {}),
+                  }}
+                >
+                  <span style={styles.themeSwatch} data-theme-swatch={option} />
+                  <span>{option[0].toUpperCase() + option.slice(1)}</span>
+                </button>
+              ))}
+            </div>
+          </section>
 
           <section style={styles.section}>
             <div style={styles.sectionHeading}>
@@ -232,7 +285,9 @@ export default function Settings() {
             </div>
           </section>
         </div>
-      </main>
+          </main>
+        </MobileAppShell>
+      </DesktopAppShell>
     </BaseLayout>
   );
 }
@@ -323,6 +378,63 @@ const styles = {
     display: "flex",
     flexDirection: "column",
     gap: 10,
+  },
+  accountRow: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+    paddingTop: 14,
+    borderTop: "1px solid var(--color-border)",
+  },
+  accountName: {
+    color: "var(--color-text)",
+  },
+  accountRole: {
+    margin: "4px 0 0",
+    color: "var(--color-text-secondary)",
+    fontSize: "0.78rem",
+  },
+  logoutLink: {
+    minHeight: 44,
+    display: "inline-flex",
+    alignItems: "center",
+    padding: "0 14px",
+    background: "var(--color-danger-bg)",
+    border: "1px solid var(--color-danger)",
+    borderRadius: "var(--radius-md)",
+    color: "var(--color-danger)",
+    textDecoration: "none",
+    fontWeight: 650,
+  },
+  themeChoices: {
+    display: "grid",
+    gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+    gap: 10,
+  },
+  themeChoice: {
+    minHeight: 68,
+    display: "flex",
+    alignItems: "center",
+    gap: 10,
+    padding: "0 14px",
+    background: "var(--color-elevated)",
+    border: "1px solid var(--color-border)",
+    borderRadius: "var(--radius-lg)",
+    color: "var(--color-text)",
+    cursor: "pointer",
+    textAlign: "left",
+  },
+  themeChoiceActive: {
+    borderColor: "var(--color-accent)",
+    background: "var(--accent-bg)",
+  },
+  themeSwatch: {
+    width: 24,
+    height: 24,
+    background: "var(--color-background)",
+    border: "1px solid var(--color-border)",
+    borderRadius: "var(--radius-pill)",
   },
   preferenceRow: {
     display: "flex",

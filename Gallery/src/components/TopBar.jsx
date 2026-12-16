@@ -39,6 +39,7 @@ export default function TopBar({
   user,
   isAdmin,
   onManageUsers,
+  mobileOnly = false,
 }) {
   const { theme, setTheme } = useTheme();
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
@@ -63,7 +64,7 @@ export default function TopBar({
   };
 
   return (
-    <header className="mv-topbar" style={styles.topbar}>
+    <header className={`mv-topbar ${mobileOnly ? "mv-topbar-mobile-only" : ""}`} style={styles.topbar}>
       <div className="mv-topbar-mobile-control" style={styles.mobileControl}>
         <button
           type="button"
@@ -137,7 +138,7 @@ export default function TopBar({
               <span style={styles.accountName}>{user}</span>
               <span aria-hidden="true">⌄</span>
             </button>
-            {accountMenuOpen && (
+            {/* {accountMenuOpen && (
               <div role="menu" style={styles.menu}>
                 {isAdmin && onManageUsers && (
                   <button
@@ -156,7 +157,7 @@ export default function TopBar({
                   Sign out
                 </a>
               </div>
-            )}
+            )} */}
           </div>
         )}
       </div>
@@ -177,6 +178,7 @@ export default function TopBar({
         }
         @media (min-width: 768px) {
           .mv-topbar-mobile-control { display: none !important; }
+          .mv-topbar-mobile-only { display: none !important; }
         }
       `}</style>
     </header>

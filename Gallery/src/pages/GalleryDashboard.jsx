@@ -1,12 +1,13 @@
 // pages/GalleryDashboard.jsx
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import BaseLayout from "../components/BaseLayout";
-import Sidebar from "../components/Sidebar";
-import TopBar from "../components/TopBar";
+import DesktopAppShell from "../components/desktop/DesktopAppShell";
+import MobileAppShell from "../components/mobile/MobileAppShell";
 import { useAuth } from "../context/AuthContext";
 import { useSettings } from "../context/SettingsContext";
 
-const PAGE_SIZE = 40;
+const ENABLE_FEATURED_MEMORIES = false;
+const ENABLE_RECENTLY_ADDED = false;
 
 /* ── helpers ─────────────────────────────────────────────── */
 function buildBreadcrumb(path) {
@@ -20,6 +21,25 @@ function mediaPathFromUrl(url) {
 
 function mediaUrl(path) {
   return `/media/${path.split("/").map(encodeURIComponent).join("/")}`;
+}
+
+function flattenFolderTree(nodes, parent = "") {
+  const result = [];
+  for (const node of nodes || []) {
+    const path = parent ? `${parent}/${node.name}` : node.name;
+    result.push({ label: node.name, path, type: "folder" });
+    result.push(...flattenFolderTree(node.children || [], path));
+  }
+  return result;
+}
+
+function initialGalleryView() {
+  const params = new URLSearchParams(window.location.search);
+  const requested = params.get("view");
+  if (requested === "albums") return "albums";
+  if (requested === "starred") return "starred";
+  if (requested === "library") return "folder";
+  return "home";
 }
 
 /* ────────────────────────────────────────────────────────────
@@ -107,6 +127,28 @@ function ContextMenu({ x, y, items, onClose }) {
             {item.label}
           </button>
         )
+      )}
+
+      {selected.size > 0 && (
+        <button
+          style={gs.selAction}
+          onClick={() => setAlbumPickerTarget([...selected].map((name) => currentPath ? `${currentPath}/${name}` : name))}
+        >
+          Add to Album
+        </button>
+      )}
+
+      {selected.size > 0 && (
+        <button
+          style={gs.selAction}
+          onClick={() => {
+            for (const name of selected) {
+              toggleStar(currentPath ? `${currentPath}/${name}` : name);
+            }
+          }}
+        >
+          Star
+        </button>
       )}
     </div>
   );
@@ -603,12 +645,21 @@ function FolderCard({ name, onClick, onContextMenu, selected, shared }) {
 
   return (
     <div
+      role="button"
+      tabIndex={0}
+      aria-label={`Open folder ${name}`}
       style={{
         ...gs.folderCard,
         ...(selected ? gs.folderCardSelected : {}),
         ...(shared ? gs.folderCardShared : {}),
       }}
       onClick={onClick}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onClick();
+        }
+      }}
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); onContextMenu(e.clientX, e.clientY); }}
       onTouchStart={startLongPress}
       onTouchEnd={cancelLongPress}
@@ -646,7 +697,19 @@ function FolderCard({ name, onClick, onContextMenu, selected, shared }) {
 }
 
 /* ── Media Card ──────────────────────────────────────────── */
-function MediaCard({ src, filename, isVideo, selected, onLightbox, onContextMenu, starred, onToggleStar, layout = "grid" }) {
+function MediaCard({
+  src,
+  filename,
+  isVideo,
+  selected,
+  onLightbox,
+  onContextMenu,
+  starred,
+  onToggleStar,
+  layout = "grid",
+  onLongPressStart,
+  onTouchSelectionMove,
+}) {
   const longPressTimer = useRef(null);
   const didLongPress   = useRef(false);
   const [duration, setDuration] = useState(null);
@@ -656,13 +719,26 @@ function MediaCard({ src, filename, isVideo, selected, onLightbox, onContextMenu
     const touch = e.touches?.[0];
     longPressTimer.current = setTimeout(() => {
       didLongPress.current = true;
-      // Vibrate on mobile for tactile feedback
       navigator.vibrate?.(40);
-      onContextMenu(touch?.clientX ?? 80, touch?.clientY ?? 80);
+      if (onLongPressStart) {
+        onLongPressStart();
+      } else {
+        onContextMenu(touch?.clientX ?? 80, touch?.clientY ?? 80);
+      }
     }, 500);
   }
   function cancelLongPress() {
     clearTimeout(longPressTimer.current);
+  }
+
+  function handleTouchMove(e) {
+    if (!didLongPress.current) {
+      cancelLongPress();
+      return;
+    }
+    e.preventDefault();
+    const touch = e.touches?.[0];
+    if (touch) onTouchSelectionMove?.(touch.clientX, touch.clientY);
   }
 
   function formatDuration(seconds) {
@@ -674,6 +750,9 @@ function MediaCard({ src, filename, isVideo, selected, onLightbox, onContextMenu
 
   return (
     <div
+      role="button"
+      tabIndex={0}
+      aria-label={`Open ${filename}`}
       style={{
         ...gs.mediaCard,
         ...(layout === "masonry" ? gs.mediaCardMasonry : {}),
@@ -681,12 +760,18 @@ function MediaCard({ src, filename, isVideo, selected, onLightbox, onContextMenu
       }}
       onClick={(e) => {
         if (didLongPress.current) { didLongPress.current = false; return; }
-        onLightbox();
+        onLightbox(e);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onLightbox(event);
+        }
       }}
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); onContextMenu(e.clientX, e.clientY); }}
       onTouchStart={startLongPress}
       onTouchEnd={cancelLongPress}
-      onTouchMove={cancelLongPress}
+      onTouchMove={handleTouchMove}
     >
       {isVideo ? (
         <>
@@ -746,7 +831,7 @@ function MediaCard({ src, filename, isVideo, selected, onLightbox, onContextMenu
 /* ── Lightbox ────────────────────────────────────────────── */
 const SLIDESHOW_SPEEDS = [10, 15, 20, 25, 30];
 
-function Lightbox({ files, index, onClose, onPrev, onNext, slideshowInterval, setSlideshowInterval, folderTree, onFileRemoved, starredSet, onToggleStar, progressMap, onSaveProgress, onClearProgress }) {
+function Lightbox({ files, index, onClose, onPrev, onNext, slideshowInterval, setSlideshowInterval, folderTree, onFileRemoved, starredSet, onToggleStar, onAddToAlbum, progressMap, onSaveProgress, onClearProgress }) {
   const file = files[index];
   const [playing, setPlaying] = useState(false);
   const [showSpeedPicker, setShowSpeedPicker] = useState(false);
@@ -1041,6 +1126,20 @@ function Lightbox({ files, index, onClose, onPrev, onNext, slideshowInterval, se
             <svg viewBox="0 0 20 20" width="15" height="15" fill={starredSet?.has(relPath) ? "#f5cb5c" : "none"}>
               <path d="M10 2.5l2.35 4.76 5.25.76-3.8 3.7.9 5.23L10 14.5l-4.7 2.45.9-5.23-3.8-3.7 5.25-.76z"
                 stroke={starredSet?.has(relPath) ? "#f5cb5c" : "currentColor"} strokeWidth="1.3" strokeLinejoin="round" />
+            </svg>
+          </button>
+        )}
+
+        {onAddToAlbum && (
+          <button
+            style={lb.iconBtn}
+            onClick={() => onAddToAlbum(relPath)}
+            title="Add to Album"
+            aria-label="Add to Album"
+          >
+            <svg viewBox="0 0 20 20" fill="none" width="15" height="15">
+              <path d="M3 6a1 1 0 011-1h4l1.5 2H16a1 1 0 011 1v7a1 1 0 01-1 1H4a1 1 0 01-1-1V6z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+              <path d="M10 9v4M8 11h4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
             </svg>
           </button>
         )}
@@ -2057,6 +2156,25 @@ function StarredGridView({
       setSelected(new Set());
       setSelectionMode(false);
     }
+
+    function handleTouchSelectionStart(url) {
+      setSelectionMode(true);
+      setSelected((previous) => {
+        const next = new Set(previous);
+        next.add(url);
+        return next;
+      });
+    }
+
+    function handleTouchSelectionMove(x, y) {
+      const target = document.elementFromPoint(x, y)?.closest("[data-media-file]");
+      if (!target?.dataset.mediaFile) return;
+      setSelected((previous) => {
+        const next = new Set(previous);
+        next.add(target.dataset.mediaFile);
+        return next;
+      });
+    }
   }
 
   return (
@@ -2161,7 +2279,7 @@ function StarredGridView({
           const filename = relPath.split("/").pop();
           const isVideo  = /\.(mp4|webm|mkv)$/i.test(url);
           return (
-            <div key={url} style={{ position: "relative", breakInside: "avoid" }}>
+            <div key={url} data-media-file={url} style={{ position: "relative", breakInside: "avoid" }}>
               <MediaCard
                 src={url} filename={filename} isVideo={isVideo}
                 selected={selected.has(url)}
@@ -2173,6 +2291,8 @@ function StarredGridView({
                 }}
                 onContextMenu={(x, y) => setCtxMenu({ x, y, relPath })}
                 layout={layout}
+                onLongPressStart={() => handleTouchSelectionStart(url)}
+                onTouchSelectionMove={handleTouchSelectionMove}
               />
             </div>
           );
@@ -3007,6 +3127,7 @@ function HomeDashboard({
         </div>
       )}
 
+      {ENABLE_FEATURED_MEMORIES && (
       <section className="mv-home-section" aria-labelledby="featured-memories-heading">
         <div className="mv-home-section-header">
           <div>
@@ -3037,6 +3158,7 @@ function HomeDashboard({
           </div>
         )}
       </section>
+      )}
 
       <section className="mv-home-section" aria-labelledby="random-picks-heading">
         <div className="mv-home-section-header">
@@ -3062,6 +3184,7 @@ function HomeDashboard({
         />
       </section>
 
+      {ENABLE_RECENTLY_ADDED && (
       <section className="mv-home-section" aria-labelledby="recent-media-heading">
         <div className="mv-home-section-header">
           <div>
@@ -3083,6 +3206,7 @@ function HomeDashboard({
           </div>
         )}
       </section>
+      )}
 
       <section className="mv-home-section" aria-labelledby="album-previews-heading">
         <div className="mv-home-section-header">
@@ -3315,7 +3439,7 @@ const rw = {
 /* ── Main GalleryDashboard ───────────────────────────────── */
 export default function GalleryDashboard() {
   const [currentPath, setCurrentPath] = useState("");
-  const [view, setView] = useState("folder"); // "folder" | "starred" | "albums" | "album"
+  const [view, setView] = useState(initialGalleryView); // "home" | "folder" | "starred" | "albums" | "album"
   const [currentAlbumId, setCurrentAlbumId] = useState(null);
   const [starredSet, setStarredSet]   = useState(new Set()); // rel paths, without leading /media/
   const [starredPhotos, setStarredPhotos] = useState([]);    // full /media/ urls for the Starred view
@@ -3347,8 +3471,9 @@ export default function GalleryDashboard() {
   const [folderTree, setFolderTree]   = useState([]);
   const [loading, setLoading]         = useState(true);
   const [mediaError, setMediaError]   = useState("");
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [page, setPage]               = useState(0);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [sortMode, setSortMode] = useState("newest");
+  const [contextPanelOpen, setContextPanelOpen] = useState(false);
   const [galleryLayout, setGalleryLayout] = useState(() => {
     try {
       return localStorage.getItem("mv-gallery-layout") === "masonry" ? "masonry" : "grid";
@@ -3359,10 +3484,12 @@ export default function GalleryDashboard() {
   const [selected, setSelected]       = useState(new Set());   // filenames
   const [selectedFolders, setSelectedFolders] = useState(new Set());
   const [selectionMode, setSelectionMode] = useState(false);
+  const selectionAnchorRef = useRef(null);
   const [marquee, setMarquee] = useState(null);
   const gridRef = useRef(null);
   const marqueeRef = useRef(null);
   const draggedSelectionRef = useRef(false);
+  const suppressContextMenuRef = useRef(false);
   const [lightboxIndex, setLightboxIndex]     = useState(null);
   const [showCreateFolder, setShowCreateFolder] = useState(false);
   const [showUserManager,  setShowUserManager]  = useState(false);
@@ -3452,6 +3579,18 @@ const { user, isAdmin } = useAuth();
     }
   }, []);
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (
+      view === "folder" &&
+      currentPath === "" &&
+      user &&
+      params.get("open") !== "shared"
+    ) {
+      setCurrentPath(user);
+    }
+  }, [view, currentPath, user]);
+
   /* ── Load starred set once so star icons are correct everywhere,
          not just while viewing the Starred page ────────────── */
   const loadStarred = useCallback(async () => {
@@ -3504,7 +3643,7 @@ const { user, isAdmin } = useAuth();
   }, []);
 
   useEffect(() => {
-    if (currentPath === "" && view === "folder" && !isAdmin) loadContinueWatching();
+    if (currentPath === "" && (view === "home" || view === "folder") && !isAdmin) loadContinueWatching();
   }, [currentPath, view, isAdmin, loadContinueWatching]);
 
   const progressMap = useMemo(() => {
@@ -3618,6 +3757,10 @@ const { user, isAdmin } = useAuth();
     loadAlbumDetail(id);
   }
 
+  function openAlbumPicker(relPath) {
+    setAlbumPickerTarget([relPath]);
+  }
+
   useEffect(() => {
     setZoom(1);
     setPanOffset({ x: 0, y: 0 });
@@ -3632,8 +3775,16 @@ const { user, isAdmin } = useAuth();
   }, [galleryLayout]);
 
   useEffect(() => {
-    if (currentPath === "" && view === "folder" && !isAdmin) loadAlbums();
+    if (currentPath === "" && (view === "home" || view === "folder") && !isAdmin) loadAlbums();
   }, [currentPath, view, isAdmin, loadAlbums]);
+
+  useEffect(() => {
+    if (view === "albums") loadAlbums();
+    if (view === "starred") {
+      loadStarred();
+      loadSuggestions();
+    }
+  }, [view, loadAlbums, loadStarred]);
 
   useEffect(() => {
     if (!uploadState.active) return;
@@ -3652,8 +3803,8 @@ const { user, isAdmin } = useAuth();
     setFiles([]); setFolders([]);
     setLoadedMediaPath(null);
     setSelected(new Set()); setSelectedFolders(new Set());
+    selectionAnchorRef.current = null;
     setSelectionMode(false); setMarquee(null);
-    setPage(0);
     try {
       const res = await fetch(`/api/media?path=${encodeURIComponent(path)}`);
       if (res.status === 401) { window.location.href = "/"; return; }
@@ -3741,15 +3892,42 @@ const { user, isAdmin } = useAuth();
 
   function navigate(path) { setView("folder"); setCurrentPath(path); }
 
+  function openHome() {
+    setView("home");
+    setCurrentPath("");
+  }
+
+  function openLibrary() {
+    setView("folder");
+    setCurrentPath(user || "");
+  }
+
   function goUp() {
     const parts = currentPath.split("/");
     parts.pop();
     navigate(parts.join("/"));
   }
 
+  const visibleFolders = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    const filtered = folders.filter((folder) => !query || folder.toLowerCase().includes(query));
+    const sorted = [...filtered];
+    if (sortMode === "name") sorted.sort((a, b) => a.localeCompare(b));
+    if (sortMode === "oldest") sorted.reverse();
+    return sorted;
+  }, [folders, searchQuery, sortMode]);
+
+  const visibleFiles = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    const filtered = files.filter((file) => !query || file.toLowerCase().includes(query));
+    const sorted = [...filtered];
+    if (sortMode === "name") sorted.sort((a, b) => a.localeCompare(b));
+    if (sortMode === "oldest") sorted.reverse();
+    return sorted;
+  }, [files, searchQuery, sortMode]);
+
   /* ── Pagination ────────────────────────────────────────── */
-  const pageFiles  = files.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
-  const totalPages = Math.ceil(files.length / PAGE_SIZE);
+  const pageFiles = visibleFiles;
 
   /* ── Selection helpers ─────────────────────────────────── */
   const totalSelected = selected.size + selectedFolders.size;
@@ -3774,10 +3952,59 @@ const { user, isAdmin } = useAuth();
     setSelected(new Set());
     setSelectedFolders(new Set());
     setSelectionMode(false);
+    selectionAnchorRef.current = null;
+  }
+
+  function handleMediaClick(file, event) {
+    if (event?.metaKey || event?.ctrlKey) {
+      toggleSelectFile(file);
+      selectionAnchorRef.current = file;
+      return;
+    }
+
+    if (event?.shiftKey && selectionAnchorRef.current) {
+      const anchor = visibleFiles.indexOf(selectionAnchorRef.current);
+      const target = visibleFiles.indexOf(file);
+      if (anchor >= 0 && target >= 0) {
+        const start = Math.min(anchor, target);
+        const end = Math.max(anchor, target);
+        setSelected(new Set(visibleFiles.slice(start, end + 1)));
+      }
+      return;
+    }
+
+    if (selectionMode || totalSelected > 0) {
+      toggleSelectFile(file);
+      selectionAnchorRef.current = file;
+      return;
+    }
+
+    const globalIdx = lightboxUrls.indexOf(mediaUrl(currentPath ? `${currentPath}/${file}` : file));
+    if (globalIdx >= 0) setLightboxIndex(globalIdx);
+  }
+
+  function handleTouchSelectionStart(file) {
+    selectionAnchorRef.current = file;
+    setSelectionMode(true);
+    setSelected((previous) => {
+      const next = new Set(previous);
+      next.add(file);
+      return next;
+    });
+  }
+
+  function handleTouchSelectionMove(x, y) {
+    const target = document.elementFromPoint(x, y)?.closest("[data-media-file]");
+    if (!target?.dataset.mediaFile) return;
+    setSelected((previous) => {
+      const next = new Set(previous);
+      next.add(target.dataset.mediaFile);
+      return next;
+    });
   }
 
   function startMarquee(e) {
-    if (!selectionMode || e.button !== 0 || e.target.closest("button, a")) return;
+    if (e.button !== 2 || e.target.closest("button, a")) return;
     if (e.target !== e.currentTarget && !e.target.closest("[data-media-file]")) return;
 
     marqueeRef.current = {
@@ -3787,14 +4014,19 @@ const { user, isAdmin } = useAuth();
       additive: e.shiftKey,
       selected: new Set(selected),
       selectedFolders: new Set(selectedFolders),
+      marqueeStarted: false,
     };
-    setMarquee({ x: e.clientX, y: e.clientY, width: 0, height: 0 });
     e.currentTarget.setPointerCapture(e.pointerId);
   }
 
   function moveMarquee(e) {
     const start = marqueeRef.current;
     if (!start || start.pointerId !== e.pointerId) return;
+    const dx = e.clientX - start.startX;
+    const dy = e.clientY - start.startY;
+    if (!start.marqueeStarted && Math.hypot(dx, dy) < 6) return;
+    start.marqueeStarted = true;
+    e.preventDefault();
     setMarquee({
       x: Math.min(start.startX, e.clientX),
       y: Math.min(start.startY, e.clientY),
@@ -3807,9 +4039,14 @@ const { user, isAdmin } = useAuth();
     const start = marqueeRef.current;
     if (!start || start.pointerId !== e.pointerId) return;
     marqueeRef.current = null;
-    setMarquee(null);
+    if (!start.marqueeStarted) {
+      setMarquee(null);
+      return;
+    }
 
-    if (Math.abs(e.clientX - start.startX) < 4 && Math.abs(e.clientY - start.startY) < 4) return;
+    suppressContextMenuRef.current = true;
+    setTimeout(() => { suppressContextMenuRef.current = false; }, 0);
+    setMarquee(null);
 
     const rect = {
       left: Math.min(start.startX, e.clientX),
@@ -3824,11 +4061,18 @@ const { user, isAdmin } = useAuth();
           bounds.top < rect.bottom && bounds.bottom > rect.top) {
         next.add(card.dataset.mediaFile);
       }
+
     }
     setSelected(next);
     setSelectedFolders(start.additive ? start.selectedFolders : new Set());
     draggedSelectionRef.current = true;
     requestAnimationFrame(() => { draggedSelectionRef.current = false; });
+  }
+
+  function handleGridContextMenu(event) {
+    if (!suppressContextMenuRef.current) return;
+    event.preventDefault();
+    event.stopPropagation();
   }
 
   function cancelMarquee(e) {
@@ -3967,9 +4211,30 @@ const { user, isAdmin } = useAuth();
   }
 
   /* ── Lightbox URLs ─────────────────────────────────────── */
-  const lightboxUrls = files
+  const lightboxUrls = visibleFiles
     .filter((f) => /\.(jpg|jpeg|png|gif|mp4|webm|mkv)$/i.test(f))
     .map((f) => mediaUrl(currentPath ? `${currentPath}/${f}` : f));
+
+  const desktopSearchItems = useMemo(() => {
+    const folderItems = flattenFolderTree(folderTree);
+    const fileItems = visibleFiles.map((file) => ({
+      label: file,
+      path: mediaUrl(currentPath ? `${currentPath}/${file}` : file),
+      type: "media",
+    }));
+    return [...folderItems, ...fileItems];
+  }, [folderTree, visibleFiles, currentPath]);
+
+  function handleDesktopSearchSelect(item) {
+    if (item.type === "folder") {
+      navigate(item.path);
+      setSearchQuery("");
+      return;
+    }
+    const index = lightboxUrls.indexOf(item.path);
+    if (index >= 0) setLightboxIndex(index);
+    setSearchQuery("");
+  }
 
   /* ── Context menu builders ─────────────────────────────── */
   function openFileContextMenu(x, y, filename, fileIdx) {
@@ -4207,7 +4472,15 @@ function handleTouchEnd() {
   dragState.current.dragging = false;
 }
 
-  const breadcrumb = buildBreadcrumb(currentPath);
+  const breadcrumb = view === "home"
+    ? "Home"
+    : view === "starred"
+      ? "Starred"
+      : view === "albums"
+        ? "Albums"
+        : view === "album"
+          ? albumDetail?.name || "Album"
+          : buildBreadcrumb(currentPath);
 
   return (
     <BaseLayout>
@@ -4232,6 +4505,12 @@ function handleTouchEnd() {
         @media (max-width: 767px) {
           /* Keep folder picker from bleeding off left edge on mobile */
           .fp-dropdown { right: 0 !important; left: auto !important; }
+          .mobile-layout-switcher,
+          .mobile-select-button { display: inline-flex !important; }
+        }
+        @media (min-width: 768px) {
+          .mobile-layout-switcher,
+          .mobile-select-button { display: none !important; }
         }
         .back-btn:hover {
           background: var(--accent-bg) !important;
@@ -4242,14 +4521,24 @@ function handleTouchEnd() {
           to   { opacity: 1; transform: scale(1)    translateY(0); }
         }
         @media (min-width: 768px) {
-          .sidebar-desktop   { display: flex !important; }
           .bottom-nav-mobile { display: none !important; }
-          .main-content      { margin-left: 268px !important; }
-          .mv-topbar-mobile  { display: none !important; }
+          .main-content      { margin-left: 0 !important; }
         }
         @media (max-width: 767px) {
-          .main-content { margin-left: 0 !important; padding-bottom: 88px !important; padding-top: 52px !important; }
+          .main-content { margin-left: 0 !important; padding-bottom: 0 !important; padding-top: 0 !important; }
           .desktop-toolbar { display: none !important; }
+          .gallery-toolbar { display: none !important; }
+          .mobile-selection-bar {
+            position: fixed !important;
+            left: 10px !important;
+            right: 10px !important;
+            bottom: calc(76px + env(safe-area-inset-bottom)) !important;
+            z-index: 700 !important;
+            margin: 0 !important;
+            background: var(--color-surface) !important;
+            border-radius: var(--radius-lg) !important;
+            box-shadow: var(--shadow-md) !important;
+          }
         }
         @media (min-width: 768px) {
           .desktop-toolbar { display: flex !important; }
@@ -4299,67 +4588,96 @@ function handleTouchEnd() {
         }
       `}</style>
 
-      {/* ── Sidebar (desktop) ───────────────────────────── */}
-      <div className="sidebar-desktop" style={{ display: "flex" }}>
-        <Sidebar
-          user={user} isAdmin={isAdmin}
-          folderTree={folderTree} currentPath={currentPath}
-          onNavigate={navigate} isOpen={sidebarOpen}
-          onClose={() => setSidebarOpen(false)}
-          onUpload={() => fileInputRef.current?.click()}
-          onCreateFolder={() => setShowCreateFolder(true)}
-          onManageUsers={() => setShowUserManager(true)}
-          onActivityLog={() => setShowActivityLog(true)}
+      <DesktopAppShell
+        activeView={view}
+        currentPath={currentPath}
+        folderTree={folderTree}
+        user={user}
+        isAdmin={isAdmin}
+        title={breadcrumb}
+        onNavigateHome={openHome}
+        onNavigateLibrary={openLibrary}
+        onNavigateAlbums={openAlbumsView}
+        onNavigateStarred={openStarredView}
+        onNavigateShared={() => navigate("shared")}
+        onNavigateSettings={() => { window.location.href = "/settings"; }}
+        onNavigate={navigate}
+        onManageUsers={() => setShowUserManager(true)}
+        onActivityLog={() => setShowActivityLog(true)}
+        onUpload={() => fileInputRef.current?.click()}
+        onCreateFolder={() => setShowCreateFolder(true)}
+        onBack={
+          view === "album"
+            ? openAlbumsView
+            : currentPath && currentPath !== user && currentPath !== "shared"
+              ? goUp
+              : undefined
+        }
+        searchQuery={searchQuery}
+        onSearchChange={setSearchQuery}
+        searchItems={desktopSearchItems}
+        onSearchSelect={handleDesktopSearchSelect}
+        layout={view === "folder" ? galleryLayout : undefined}
+        onLayoutChange={view === "folder" ? setGalleryLayout : undefined}
+        sortMode={view === "folder" ? sortMode : undefined}
+        onSortChange={view === "folder" ? setSortMode : undefined}
+        contextPanelOpen={contextPanelOpen}
+        onToggleContextPanel={() => setContextPanelOpen((open) => !open)}
+        contextPanel={{
+          title: view === "folder" ? "Folder details" : breadcrumb,
+          currentPath,
+          mediaCount: visibleFiles.length,
+          selectedCount: totalSelected,
+          selectedName: [...selected][0] || [...selectedFolders][0] || "",
+        }}
+      >
+        <MobileAppShell
           activeView={view}
-          onNavigateStarred={openStarredView}
+          title={breadcrumb}
+          mediaCount={visibleFiles.length}
+          onBack={
+            view === "album"
+              ? openAlbumsView
+              : currentPath && currentPath !== user && currentPath !== "shared"
+                ? goUp
+                : undefined
+          }
+          onNavigateHome={openHome}
+          onNavigateLibrary={openLibrary}
           onNavigateAlbums={openAlbumsView}
+          onNavigateStarred={openStarredView}
           onNavigateSettings={() => { window.location.href = "/settings"; }}
-        />
-      </div>
-
-      {/* ── Mobile sidebar overlay ──────────────────────── */}
-      {sidebarOpen && (
-        <div className="sidebar-mobile">
-        <Sidebar
-          user={user} isAdmin={isAdmin}
-          folderTree={folderTree} currentPath={currentPath}
-          onNavigate={navigate} isOpen={sidebarOpen}
-          onClose={() => setSidebarOpen(false)}
           onUpload={() => fileInputRef.current?.click()}
+          layout={galleryLayout}
+          onLayoutChange={setGalleryLayout}
+          sortMode={sortMode}
+          onSortChange={setSortMode}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          searchItems={desktopSearchItems}
+          onSearchSelect={handleDesktopSearchSelect}
+          folderTree={folderTree}
+          user={user}
+          currentPath={currentPath}
+          onNavigateFolder={navigate}
           onCreateFolder={() => setShowCreateFolder(true)}
-          onManageUsers={() => setShowUserManager(true)}
-          onActivityLog={() => setShowActivityLog(true)}
-          onBgContextMenu={(x, y) => setBgCtxMenu({ x, y })}  
-          activeView={view}
-          onNavigateStarred={openStarredView}
-          onNavigateAlbums={openAlbumsView}
-          onNavigateSettings={() => { window.location.href = "/settings"; }}
-        />
-        </div>
-      )}
-
-      {/* ── Main content ────────────────────────────────── */}
-      <div
-        className="main-content"
-        style={gs.mainContent}
-        onContextMenu={(e) => {
+        >
+          {/* ── Main content ────────────────────────────────── */}
+          <div
+            className="main-content"
+            style={gs.mainContent}
+            onContextMenu={(e) => {
+          if (view === "home") {
+            e.preventDefault();
+            return;
+          }
           // Only fire if the click landed directly on the background, not on a card
           if (e.target === e.currentTarget || e.currentTarget.contains(e.target)) {
             e.preventDefault();
             setBgCtxMenu({ x: e.clientX, y: e.clientY });
           }
-        }}
-      >
-
-        {/* Mobile capsule topbar (component handles its own show/hide) */}
-        <TopBar
-          breadcrumb={breadcrumb}
-          onMenuClick={() => setSidebarOpen(true)}
-          onUpload={() => fileInputRef.current?.click()}
-          user={user}
-          isAdmin={isAdmin}
-          onManageUsers={() => setShowUserManager(true)}
-        />
+            }}
+          >
 
         {/* Hidden file input */}
         <input
@@ -4404,10 +4722,51 @@ function handleTouchEnd() {
           </div>
         )}
 
+        {view === "home" && (
+          <HomeDashboard
+            user={user}
+            files={files}
+            loading={loading}
+            mediaError={mediaError}
+            onRetry={() => loadMedia(currentPath)}
+            albums={albums}
+            albumsLoading={albumsLoading}
+            albumsError={albumsError}
+            randomPhotos={randomPhotos}
+            randomCount={randomCount}
+            randomAvailable={randomAvailable}
+            randomLoading={randomLoading}
+            randomError={randomError}
+            randomFolders={randomFolders}
+            onRandomCountChange={setRandomCount}
+            onRandomRefresh={() => loadRandomPhotos(randomCount, randomFolders)}
+            onRandomPhoto={(i) => setRandomLightbox(i)}
+            folderTree={folderTree}
+            showFolderPicker={showFolderPicker}
+            setShowFolderPicker={setShowFolderPicker}
+            onFoldersChange={setRandomFolders}
+            continueWatching={continueWatching}
+            continueWatchingLoading={continueWatchingLoading}
+            onContinueOpen={(i) => setContinueLightbox(i)}
+            onContinueRemove={async (relPath) => {
+              await clearWatchProgress(relPath);
+              loadContinueWatching();
+            }}
+            onOpenMedia={(filename) => {
+              const index = lightboxUrls.indexOf(mediaUrl(filename));
+              if (index >= 0) setLightboxIndex(index);
+            }}
+            onOpenAlbum={openAlbum}
+            onOpenStarred={openStarredView}
+            onNavigateShared={() => navigate("shared")}
+            onBrowse={openLibrary}
+          />
+        )}
+
         {view === "folder" && (<>
         {/* ── Selection action bar ──────────────────────── */}
         {totalSelected > 0 && (
-          <div style={gs.selectionBar}>
+          <div className="mobile-selection-bar" style={gs.selectionBar}>
             <button style={gs.selCancel} onClick={clearSelection}>
               <svg viewBox="0 0 20 20" fill="none" width="14" height="14">
                 <path d="M5 5l10 10M15 5L5 15" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
@@ -4453,64 +4812,6 @@ function handleTouchEnd() {
             </button>
           </div>
         )}
-        {currentPath && (
-          <div className="back-bar" style={{
-            position: "sticky", top: "8px", zIndex: 40,
-            display: "flex", alignItems: "center", gap: 10,
-            padding: "4px 0",
-          }}>
-            <button style={gs.backBtn} className="back-btn" onClick={goUp}>
-              <svg viewBox="0 0 20 20" fill="none" width="14" height="14">
-                <path d="M13 5l-5 5 5 5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-              Back
-            </button>
-          </div>
-        )}
-
-        {currentPath === "" && !isAdmin && (
-          <HomeDashboard
-            user={user}
-            files={files}
-            loading={loading}
-            mediaError={mediaError}
-            onRetry={() => loadMedia(currentPath)}
-            albums={albums}
-            albumsLoading={albumsLoading}
-            albumsError={albumsError}
-            randomPhotos={randomPhotos}
-            randomCount={randomCount}
-            randomAvailable={randomAvailable}
-            randomLoading={randomLoading}
-            randomError={randomError}
-            randomFolders={randomFolders}
-            onRandomCountChange={setRandomCount}
-            onRandomRefresh={() => loadRandomPhotos(randomCount, randomFolders)}
-            onRandomPhoto={(i) => setRandomLightbox(i)}
-            folderTree={folderTree}
-            showFolderPicker={showFolderPicker}
-            setShowFolderPicker={setShowFolderPicker}
-            onFoldersChange={setRandomFolders}
-            continueWatching={continueWatching}
-            continueWatchingLoading={continueWatchingLoading}
-            onContinueOpen={(i) => setContinueLightbox(i)}
-            onContinueRemove={async (relPath) => {
-              await clearWatchProgress(relPath);
-              loadContinueWatching();
-            }}
-            onOpenMedia={(filename) => {
-              const index = lightboxUrls.indexOf(mediaUrl(filename));
-              if (index >= 0) setLightboxIndex(index);
-            }}
-            onOpenAlbum={openAlbum}
-            onOpenStarred={openStarredView}
-            onNavigateShared={() => navigate("shared")}
-            onBrowse={() => {
-              document.getElementById("full-library")?.scrollIntoView({ behavior: "smooth" });
-            }}
-          />
-        )}
-
         {currentPath !== "" && preferences.enableFolderShowcase && !isAdmin && loadedMediaPath === currentPath &&
           !loading && folderShowcaseAvailable > 0 && (
           <RandomPhotosWidget
@@ -4525,58 +4826,25 @@ function handleTouchEnd() {
           />
         )}
 
-        {/* ── Pagination (top) ─────────────────────────────── */}
-        {totalPages > 1 && (
-          <div style={gs.paginationBar}>
-            <span style={gs.fileCount}>{files.length} file{files.length !== 1 ? "s" : ""}</span>
-            <PaginationBar page={page} totalPages={totalPages} setPage={setPage} />
-          </div>
-        )}
-
         {/* ── Media grid ───────────────────────────────── */}
         {!isSharedPath && (
           <div style={gs.galleryToolbar} className="gallery-toolbar">
             <div style={gs.galleryToolbarTitle}>
               <span style={gs.pathLabel}>{breadcrumb}</span>
-              <span style={gs.mediaCount}>{files.length} media</span>
+              <span style={gs.mediaCount}>{visibleFiles.length} media</span>
             </div>
 
             <div style={gs.galleryToolbarActions}>
-              <button type="button" style={gs.toolbarBtn} onClick={() => fileInputRef.current?.click()}>
-                Upload
-              </button>
-              <button type="button" style={gs.toolbarBtn} onClick={() => setShowCreateFolder(true)}>
-                New folder
-              </button>
-              <div style={gs.layoutSwitcher} aria-label="Gallery layout">
-                <button
-                  type="button"
-                  aria-pressed={galleryLayout === "grid"}
-                  onClick={() => setGalleryLayout("grid")}
-                  style={{ ...gs.layoutBtn, ...(galleryLayout === "grid" ? gs.layoutBtnActive : {}) }}
-                  title="Uniform grid"
-                >
-                  Grid
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={galleryLayout === "masonry"}
-                  onClick={() => setGalleryLayout("masonry")}
-                  style={{ ...gs.layoutBtn, ...(galleryLayout === "masonry" ? gs.layoutBtnActive : {}) }}
-                  title="Masonry layout"
-                >
-                  Masonry
-                </button>
-              </div>
-              <button
-                type="button"
-                style={{ ...gs.selectTool, ...(selectionMode ? gs.selectToolActive : {}) }}
-                aria-pressed={selectionMode}
-                onClick={() => setSelectionMode((active) => !active)}
-                title={selectionMode ? "Exit multi-select" : "Enter multi-select"}
+              <select
+                aria-label="Sort media"
+                value={sortMode}
+                onChange={(event) => setSortMode(event.target.value)}
+                style={gs.toolbarSelect}
               >
-                {selectionMode ? "Done" : "Select"}
-              </button>
+                <option value="name">Name</option>
+                <option value="newest">Newest</option>
+                <option value="oldest">Oldest</option>
+              </select>
             </div>
 
             {selectionMode && (
@@ -4591,6 +4859,7 @@ function handleTouchEnd() {
             loading={sharedItemsLoading || loading}
             starredSet={starredSet}
             onToggleStar={isAdmin ? null : toggleStar}
+            onAddToAlbum={openAlbumPicker}
             onOpenFolder={(folder) => navigate(currentPath ? `${currentPath}/${folder}` : folder)}
             onOpenLightbox={(url) => {
               const idx = lightboxUrls.indexOf(url);
@@ -4618,6 +4887,7 @@ function handleTouchEnd() {
           onPointerMove={moveMarquee}
           onPointerUp={finishMarquee}
           onPointerCancel={cancelMarquee}
+          onContextMenuCapture={handleGridContextMenu}
           onClickCapture={(e) => {
             if (draggedSelectionRef.current) {
               e.preventDefault();
@@ -4646,7 +4916,7 @@ function handleTouchEnd() {
             </div>
           )}
 
-          {!loading && folders.length === 0 && files.length === 0 && (
+          {!loading && visibleFolders.length === 0 && visibleFiles.length === 0 && (
             <div style={gs.emptyState}>
               <div style={{ fontSize: "2.5rem" }}>🖼</div>
               <p style={{ color: "var(--text-3)", fontSize: "0.9rem" }}>No media here yet</p>
@@ -4657,7 +4927,7 @@ function handleTouchEnd() {
           )}
 
           {/* Folders */}
-          {!loading && folders.map((folder) => (
+          {!loading && visibleFolders.map((folder) => (
             <div key={folder} style={{ position: "relative", breakInside: "avoid" }} className="folder-card-wrap">
               <FolderCard
                 name={folder}
@@ -4689,13 +4959,11 @@ function handleTouchEnd() {
                   selected={selected.has(file)}
                   starred={starredSet.has(relPath)}
                   onToggleStar={isAdmin ? null : () => toggleStar(relPath)}
-                  onLightbox={() => {
-                    if (selectionMode) { toggleSelectFile(file); return; }
-                    if (totalSelected > 0) { toggleSelectFile(file); return; }
-                    setLightboxIndex(globalIdx);   // ← correct full-list index
-                  }}
+                  onLightbox={(event) => handleMediaClick(file, event)}
                   onContextMenu={(x, y) => openFileContextMenu(x, y, file, globalIdx)}
                   layout={galleryLayout}
+                  onLongPressStart={() => handleTouchSelectionStart(file)}
+                  onTouchSelectionMove={handleTouchSelectionMove}
                 />
                 <span className="rc-hint">right-click</span>
               </div>
@@ -4704,13 +4972,6 @@ function handleTouchEnd() {
         </main>
         )}
 
-        {/* Pagination (bottom) */}
-        {!isSharedPath && totalPages > 1 && (
-          <div style={gs.paginationBar} className="paginationBar-bottom">
-            <span style={gs.fileCount}>{files.length} file{files.length !== 1 ? "s" : ""}</span>
-            <PaginationBar page={page} totalPages={totalPages} setPage={setPage} />
-          </div>
-        )}
         </>)}
 
         {/* ── Starred view ─────────────────────────────────── */}
@@ -4777,24 +5038,6 @@ function handleTouchEnd() {
         )}
 
 
-      {/* ── Mobile bottom Sidebar nav ───────────────────── */}
-      <div className="bottom-nav-mobile" style={{ display: "none" }}>
-        <Sidebar
-          user={user} isAdmin={isAdmin}
-          folderTree={folderTree} currentPath={currentPath}
-          onNavigate={navigate} isOpen={false}
-          onClose={() => {}}
-          onUpload={() => fileInputRef.current?.click()}
-          onCreateFolder={() => setShowCreateFolder(true)}
-          onManageUsers={() => setShowUserManager(true)}
-          onActivityLog={() => setShowActivityLog(true)}
-          activeView={view}
-          onNavigateStarred={openStarredView}
-          onNavigateAlbums={openAlbumsView}
-          onNavigateSettings={() => { window.location.href = "/settings"; }}
-        />
-      </div>
-
       {/* ── Lightbox ─────────────────────────────────────── */}
       {lightboxIndex !== null && (
         <Lightbox
@@ -4808,6 +5051,7 @@ function handleTouchEnd() {
           folderTree={folderTree}
           starredSet={starredSet}
           onToggleStar={isAdmin ? null : toggleStar}
+          onAddToAlbum={openAlbumPicker}
           progressMap={progressMap}
           onSaveProgress={saveWatchProgress}
           onClearProgress={clearWatchProgress}
@@ -4832,6 +5076,7 @@ function handleTouchEnd() {
           folderTree={folderTree}
           starredSet={starredSet}
           onToggleStar={isAdmin ? null : toggleStar}
+          onAddToAlbum={openAlbumPicker}
           progressMap={progressMap}
           onSaveProgress={saveWatchProgress}
           onClearProgress={clearWatchProgress}
@@ -4854,6 +5099,7 @@ function handleTouchEnd() {
           folderTree={folderTree}
           starredSet={starredSet}
           onToggleStar={toggleStar}
+          onAddToAlbum={openAlbumPicker}
           progressMap={progressMap}
           onSaveProgress={saveWatchProgress}
           onClearProgress={clearWatchProgress}
@@ -4877,6 +5123,7 @@ function handleTouchEnd() {
           folderTree={folderTree}
           starredSet={starredSet}
           onToggleStar={toggleStar}
+          onAddToAlbum={openAlbumPicker}
           progressMap={progressMap}
           onSaveProgress={saveWatchProgress}
           onClearProgress={clearWatchProgress}
@@ -4900,6 +5147,7 @@ function handleTouchEnd() {
           folderTree={folderTree}
           starredSet={starredSet}
           onToggleStar={isAdmin ? null : toggleStar}
+          onAddToAlbum={openAlbumPicker}
           progressMap={progressMap}
           onSaveProgress={saveWatchProgress}
           onClearProgress={clearWatchProgress}
@@ -4923,6 +5171,7 @@ function handleTouchEnd() {
           folderTree={folderTree}
           starredSet={starredSet}
           onToggleStar={isAdmin ? null : toggleStar}
+          onAddToAlbum={openAlbumPicker}
           progressMap={progressMap}
           onSaveProgress={saveWatchProgress}
           onClearProgress={clearWatchProgress}
@@ -5005,7 +5254,9 @@ function handleTouchEnd() {
           ]}
         />
       )}
-      </div>
+          </div>
+        </MobileAppShell>
+      </DesktopAppShell>
     </BaseLayout>
   );
 }
@@ -5216,6 +5467,14 @@ const gs = {
     color: "var(--color-text)",
     cursor: "pointer",
     fontWeight: 600,
+  },
+  toolbarSelect: {
+    minHeight: 44,
+    padding: "0 12px",
+    background: "var(--color-elevated)",
+    border: "1px solid var(--color-border)",
+    borderRadius: "var(--radius-md)",
+    color: "var(--color-text)",
   },
   layoutSwitcher: {
     display: "inline-flex",

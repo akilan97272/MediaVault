@@ -571,6 +571,7 @@ export default function Sidebar({
   onBgContextMenu,
   activeView, onNavigateStarred, onNavigateAlbums,
   onNavigateSettings,
+  renderDesktop = true,
 }){
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [adminMenuOpen, setAdminMenuOpen] = useState(false);
@@ -633,7 +634,7 @@ export default function Sidebar({
         }
       `}</style>
       {/* ── Desktop floating sidebar (always visible ≥768px) ── */}
-      <aside
+      {renderDesktop && <aside
         style={sidebarStyles.desktopSidebar}
         className="glass-card mv-desktop-sidebar"
         onContextMenu={(e) => {
@@ -654,7 +655,7 @@ export default function Sidebar({
           onNavigateAlbums={onNavigateAlbums}
           onNavigateSettings={onNavigateSettings}
         />
-      </aside>
+      </aside>}
 
       {/* ── Mobile overlay sidebar (controlled by isOpen) ── */}
       {isOpen && (
